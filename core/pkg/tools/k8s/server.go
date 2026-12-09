@@ -1,0 +1,167 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/aqua777/mcp-servers/common"
+	"github.com/aqua777/mcp-servers/core/pkg/runtime"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Tool names.
+const (
+	ToolListContexts = "k8s_list_contexts"
+	ToolUseContext   = "k8s_use_context"
+)
+
+func init() {
+	runtime.Register(common.MCP_K8s, NewServer)
+}
+
+// k8sServer binds the tool handlers to a Cluster and a formatter.
+type k8sServer struct {
+	cluster Cluster
+	fmt     *formatter
+}
+
+// parseOptions converts the factory's opts argument into normalized Options.
+func parseOptions(opts any) (Options, error) {
+	var o Options
+	switch v := opts.(type) {
+	case nil:
+	case Options:
+		o = v
+	default:
+		return Options{}, fmt.Errorf("k8s server: invalid options type %T", opts)
+	}
+	return normalizeOptions(o)
+}
+
+// NewServer builds the Kubernetes MCP server and registers all tools. It is
+// registered with the runtime under common.MCP_K8s from init().
+//
+// Args:
+//
+//	ctx:  lifetime of the server.
+//	opts: nil or an Options value. Any other type is rejected.
+//
+// Returns: the configured *mcp.Server, holding its own cluster state.
+// Errors:  invalid options type; invalid options; kubeconfig cannot be loaded;
+//
+//	initial context missing, not allowed, or unusable.
+func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
+	options, err := parseOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	cluster, err := newCluster(options)
+	if err != nil {
+		return nil, fmt.Errorf("k8s server: %w", err)
+	}
+	return newServerWith(cluster, newFormatter(options)), nil
+}
+
+// newServerWith registers the tools on a new MCP server over the given cluster.
+func newServerWith(cluster Cluster, f *formatter) *mcp.Server {
+	ks := &k8sServer{cluster: cluster, fmt: f}
+	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-k8s", Version: "1.0.0"}, &mcp.ServerOptions{})
+	notDestructive := false
+
+	server.AddTool(&mcp.Tool{
+		Name:        ToolListContexts,
+		Description: "Lists kubeconfig contexts with the active one marked, plus cluster, server, namespace and whether each context is allowed",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+	}, ks.handleListContexts)
+
+	server.AddTool(&mcp.Tool{
+		Name:        ToolUseContext,
+		Description: "Switches the active kubeconfig context in memory (the kubeconfig file is never modified). This is the only stateful tool.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &notDestructive},
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": map[string]any{"type": "string", "description": "Name of the kubeconfig context to activate"},
+			},
+			"required": []string{"name"},
+		},
+	}, ks.handleUseContext)
+
+	return server
+}
+
+// decodeArgs unmarshals tool arguments into dst; absent arguments leave dst unchanged.
+func decodeArgs(raw json.RawMessage, dst any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	return nil
+}
+
+// requireArg returns an error naming field when value is empty.
+func requireArg(field, value string) error {
+	if value == "" {
+		return fmt.Errorf("argument %q is required", field)
+	}
+	return nil
+}
+
+// renderContexts formats contexts as one line each, marking the active one.
+func renderContexts(infos []ContextInfo) string {
+	lines := make([]string, 0, len(infos))
+	for _, ci := range infos {
+		marker := " "
+		if ci.Active {
+			marker = "*"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s  cluster=%s  server=%s  user=%s  namespace=%s  allowed=%t",
+			marker, ci.Name, ci.Cluster, ci.Server, ci.User, ci.Namespace, ci.Allowed))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderContext formats one context as a confirmation line.
+func renderContext(ci ContextInfo) string {
+	return fmt.Sprintf("active context: %s  server=%s  user=%s  namespace=%s", ci.Name, ci.Server, ci.User, ci.Namespace)
+}
+
+func (ks *k8sServer) handleListContexts(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	cur := ks.cluster.Current()
+	infos, err := ks.cluster.Contexts()
+	if err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	res, err := ks.fmt.ok(ks.fmt.format, cur, "", renderContexts(infos), infos)
+	if err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	return res, nil
+}
+
+func (ks *k8sServer) handleUseContext(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	cur := ks.cluster.Current()
+	var args struct {
+		Name string `json:"name"`
+	}
+	if err := decodeArgs(req.Params.Arguments, &args); err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	if err := requireArg("name", args.Name); err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	ci, err := ks.cluster.UseContext(ctx, args.Name)
+	if err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	res, err := ks.fmt.ok(ks.fmt.format, ci, "", renderContext(ci), ci)
+	if err != nil {
+		return ks.fmt.fail(ci, err), nil
+	}
+	return res, nil
+}

@@ -1,0 +1,190 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/aqua777/mcp-servers/common"
+	"github.com/aqua777/mcp-servers/core/pkg/runtime"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
+)
+
+type serverTestSuite struct {
+	suite.Suite
+	api  *fakeAPI
+	path string
+}
+
+func TestServerTestSuite(t *testing.T) {
+	suite.Run(t, new(serverTestSuite))
+}
+
+func (s *serverTestSuite) SetupTest() {
+	s.api = newFakeAPI(s.T())
+	s.path = writeKubeconfig(s.T(), testKubeconfig(s.api.URL, "a", "a", "b", "c"))
+	s.T().Setenv("KUBECONFIG", s.path)
+}
+
+// connect starts server over an in-memory transport and returns a client session.
+func (s *serverTestSuite) connect(server *mcp.Server) *mcp.ClientSession {
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, st, nil)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+func (s *serverTestSuite) call(cs *mcp.ClientSession, tool string, args map[string]any) *mcp.CallToolResult {
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	s.Require().NoError(err)
+	return res
+}
+
+func (s *serverTestSuite) newServer(opts any) *mcp.Server {
+	srv, err := NewServer(context.Background(), opts)
+	s.Require().NoError(err)
+	return srv
+}
+
+func (s *serverTestSuite) TestNewServerAcceptsNilAndZeroOptions() {
+	s.NotNil(s.newServer(nil))
+	s.NotNil(s.newServer(Options{}))
+}
+
+func (s *serverTestSuite) TestNewServerRejectsBadOptions() {
+	for _, bad := range []any{&Options{}, "x", 42, Options{OutputFormat: "yaml"}} {
+		_, err := NewServer(context.Background(), bad)
+		s.Error(err, "%T", bad)
+	}
+}
+
+func (s *serverTestSuite) TestNewServerFailsWithoutKubeconfig() {
+	_, err := NewServer(context.Background(), Options{Kubeconfig: s.path + ".missing"})
+	s.Error(err)
+}
+
+func (s *serverTestSuite) TestToolsAndAnnotations() {
+	cs := s.connect(s.newServer(nil))
+	list, err := cs.ListTools(context.Background(), nil)
+	s.Require().NoError(err)
+	byName := map[string]*mcp.Tool{}
+	for _, tl := range list.Tools {
+		byName[tl.Name] = tl
+	}
+	s.Require().Contains(byName, ToolListContexts)
+	s.Require().Contains(byName, ToolUseContext)
+	s.Len(byName, 2)
+	for name, tl := range byName {
+		s.Require().NotNil(tl.Annotations, name)
+		if name == ToolUseContext {
+			s.False(tl.Annotations.ReadOnlyHint)
+			s.Require().NotNil(tl.Annotations.DestructiveHint)
+			s.False(*tl.Annotations.DestructiveHint)
+			continue
+		}
+		s.True(tl.Annotations.ReadOnlyHint, name)
+	}
+}
+
+func (s *serverTestSuite) TestRegisteredWithRuntime() {
+	s.Panics(func() { runtime.Register(common.MCP_K8s, NewServer) }, "duplicate registration proves init() registered it")
+}
+
+func (s *serverTestSuite) TestListContextsText() {
+	cs := s.connect(s.newServer(Options{AllowedContexts: []string{"a", "b"}}))
+	res := s.call(cs, ToolListContexts, nil)
+	s.False(res.IsError)
+	txt := res.Content[0].(*mcp.TextContent).Text
+	s.Contains(txt, "context: a  cluster: cl-a")
+	s.Contains(txt, "* a ")
+	s.Contains(txt, "allowed=false")
+}
+
+func (s *serverTestSuite) TestListContextsJSON() {
+	cs := s.connect(s.newServer(Options{AIMode: true}))
+	res := s.call(cs, ToolListContexts, nil)
+	var got struct {
+		Context string        `json:"context"`
+		Cluster string        `json:"cluster"`
+		Data    []ContextInfo `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &got))
+	s.Equal("a", got.Context)
+	s.Equal("cl-a", got.Cluster)
+	s.Len(got.Data, 3)
+}
+
+func (s *serverTestSuite) TestUseContextSuccessAndErrors() {
+	before := readFile(s.T(), s.path)
+	cs := s.connect(s.newServer(Options{AllowedContexts: []string{"a", "b"}}))
+
+	res := s.call(cs, ToolUseContext, map[string]any{"name": "b"})
+	s.False(res.IsError)
+	txt := res.Content[0].(*mcp.TextContent).Text
+	s.Contains(txt, "context: b  cluster: cl-b")
+
+	res = s.call(cs, ToolUseContext, map[string]any{"name": "zzz"})
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(*mcp.TextContent).Text, "available contexts")
+
+	res = s.call(cs, ToolUseContext, map[string]any{"name": "c"})
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(*mcp.TextContent).Text, "allowed contexts")
+
+	s.Equal(before, readFile(s.T(), s.path))
+}
+
+func (s *serverTestSuite) TestUseContextEmptyNameRejected() {
+	cs := s.connect(s.newServer(nil))
+	res := s.call(cs, ToolUseContext, map[string]any{"name": ""})
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(*mcp.TextContent).Text, `"name"`)
+}
+
+func (s *serverTestSuite) TestDecodeArgs() {
+	var args struct{ Name string }
+	s.NoError(decodeArgs(nil, &args))
+	s.Error(decodeArgs([]byte("{"), &args))
+	s.NoError(decodeArgs([]byte(`{"Name":"x"}`), &args))
+	s.Equal("x", args.Name)
+}
+
+// stubCluster is a Cluster whose behaviour is fixed per test.
+type stubCluster struct {
+	ctxErr error
+}
+
+func (c *stubCluster) Current() ContextInfo { return ContextInfo{Name: "stub", Cluster: "stub-cl"} }
+func (c *stubCluster) Contexts() ([]ContextInfo, error) {
+	return nil, c.ctxErr
+}
+func (c *stubCluster) UseContext(context.Context, string) (ContextInfo, error) {
+	return ContextInfo{}, c.ctxErr
+}
+
+func (s *serverTestSuite) TestHandlersReportClusterErrors() {
+	srv := newServerWith(&stubCluster{ctxErr: errors.New("kubeconfig unreadable")}, newTestFormatter(Options{}))
+	cs := s.connect(srv)
+
+	res := s.call(cs, ToolListContexts, nil)
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(*mcp.TextContent).Text, "kubeconfig unreadable")
+
+	res = s.call(cs, ToolUseContext, map[string]any{"name": "x"})
+	s.True(res.IsError)
+	s.Contains(res.Content[0].(*mcp.TextContent).Text, "kubeconfig unreadable")
+}
+
+func (s *serverTestSuite) TestUseContextInvalidArguments() {
+	res, err := (&k8sServer{cluster: &stubCluster{}, fmt: newTestFormatter(Options{})}).
+		handleUseContext(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte("{")}})
+	s.Require().NoError(err)
+	s.True(res.IsError)
+}
