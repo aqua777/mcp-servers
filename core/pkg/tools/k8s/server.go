@@ -15,6 +15,8 @@ import (
 const (
 	ToolListContexts = "k8s_list_contexts"
 	ToolUseContext   = "k8s_use_context"
+	ToolAPIResources = "k8s_api_resources"
+	ToolGetResources = "k8s_get_resources"
 )
 
 func init() {
@@ -89,6 +91,41 @@ func newServerWith(cluster Cluster, f *formatter) *mcp.Server {
 			"required": []string{"name"},
 		},
 	}, ks.handleUseContext)
+
+	server.AddTool(&mcp.Tool{
+		Name:        ToolAPIResources,
+		Description: "Discovers the resource kinds the cluster serves: plural name, short names, API version, scope and kind. Use it to find the value for the kind argument of other tools.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"api_group":  map[string]any{"type": "string", "description": "Only kinds in this API group; use \"core\" for the core group"},
+				"namespaced": map[string]any{"type": "boolean", "description": "true for namespaced kinds only, false for cluster-scoped only"},
+			},
+		},
+	}, ks.handleAPIResources)
+
+	server.AddTool(&mcp.Tool{
+		Name:        ToolGetResources,
+		Description: "Lists or gets Kubernetes resources of a kind (singular, plural, short name or resource.group) as the server-side table kubectl get prints. Secrets are never read.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"kind":           map[string]any{"type": "string", "description": "Resource kind, e.g. pods, po, deployments.apps"},
+				"name":           map[string]any{"type": "string", "description": "Object name; omit to list"},
+				"namespace":      map[string]any{"type": "string", "description": "Namespace; defaults to the context namespace"},
+				"all_namespaces": map[string]any{"type": "boolean", "description": "List across all namespaces"},
+				"label_selector": map[string]any{"type": "string", "description": "Label selector, e.g. app=web"},
+				"field_selector": map[string]any{"type": "string", "description": "Field selector, e.g. status.phase=Running"},
+				"limit":          map[string]any{"type": "integer", "minimum": 0, "description": "Maximum number of items; 0 means no limit"},
+				"continue":       map[string]any{"type": "string", "description": "Continue token from a previous limited call"},
+				"output":         map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (table, default) or full (cleaned object; requires name)"},
+				"format":         map[string]any{"type": "string", "enum": []string{formatText, formatJSON}, "description": "Response format"},
+			},
+			"required": []string{"kind"},
+		},
+	}, ks.handleGetResources)
 
 	return server
 }

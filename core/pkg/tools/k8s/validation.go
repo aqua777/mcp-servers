@@ -2,17 +2,29 @@ package k8s
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const (
 	formatText = "text"
 	formatJSON = "json"
 
-	defaultRequestTimeout  = 30 * time.Second
-	defaultTailLines       = int64(200)
-	defaultMaxLogBytes     = 262144
-	defaultMaxOutputBytes  = 262144
+	defaultRequestTimeout = 30 * time.Second
+	defaultTailLines      = int64(200)
+	defaultMaxLogBytes    = 262144
+	defaultMaxOutputBytes = 262144
+	selectorLabel         = "label"
+	selectorField         = "field"
+
+	outputSummary = "summary"
+	outputFull    = "full"
+
 	allowedContextsField   = "AllowedContexts"
 	allowedNamespacesField = "AllowedNamespaces"
 )
@@ -101,4 +113,101 @@ func normalizeOptions(opts Options) (Options, error) {
 		out.MaxOutputBytes = defaultMaxOutputBytes
 	}
 	return out, nil
+}
+
+// checkNamespaceScope enforces --allowed-namespaces for a prospective request.
+//
+// Args:
+//
+//	allowed:          Options.AllowedNamespaces (empty = unrestricted, always nil).
+//	namespace:        requested namespace ("" when none).
+//	allNamespaces:    whether all namespaces were requested.
+//	clusterScoped:    whether the target kind is cluster-scoped.
+//	kindIsNamespaces: whether the target kind is core/v1 namespaces
+//	                  (cluster-scoped but permitted, with result filtering).
+//
+// Returns: nil when permitted.
+// Errors:  ErrScope-wrapped error describing which rule failed and listing the
+//
+//	allowed namespaces.
+func checkNamespaceScope(allowed []string, namespace string, allNamespaces, clusterScoped, kindIsNamespaces bool) error {
+	if len(allowed) == 0 || (clusterScoped && kindIsNamespaces) {
+		return nil
+	}
+	list := strings.Join(allowed, ", ")
+	switch {
+	case clusterScoped:
+		return fmt.Errorf("%w: cluster-scoped kinds are not readable; allowed namespaces: %s", ErrScope, list)
+	case allNamespaces:
+		return fmt.Errorf("%w: all_namespaces is not permitted; allowed namespaces: %s", ErrScope, list)
+	case !slices.Contains(allowed, namespace):
+		return fmt.Errorf("%w: namespace %q is not allowed; allowed namespaces: %s", ErrScope, namespace, list)
+	}
+	return nil
+}
+
+// validateName checks value as a DNS-1123 subdomain (names, namespaces).
+// Errors: error naming the argument field when empty or invalid.
+func validateName(field, value string) error {
+	if value == "" {
+		return fmt.Errorf("argument %q is required", field)
+	}
+	if problems := validation.IsDNS1123Subdomain(value); len(problems) > 0 {
+		return fmt.Errorf("argument %q is invalid: %s", field, strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// validateSelector parses value with the Kubernetes label or field selector
+// parser (kind is "label" or "field"). Empty is valid.
+// Errors: error carrying the parser message.
+func validateSelector(kind, value string) error {
+	if value == "" {
+		return nil
+	}
+	var err error
+	if kind == selectorField {
+		_, err = fields.ParseSelector(value)
+	} else {
+		_, err = labels.Parse(value)
+	}
+	if err != nil {
+		return fmt.Errorf("invalid %s selector %q: %w", kind, value, err)
+	}
+	return nil
+}
+
+// validateOptionalName validates value only when it is non-empty.
+func validateOptionalName(field, value string) error {
+	if value == "" {
+		return nil
+	}
+	return validateName(field, value)
+}
+
+// validateGetArgs applies the per-call argument rules of k8s_get_resources.
+// Errors: first violated rule, naming the argument.
+func validateGetArgs(kind string, req GetRequest, output string) error {
+	if err := requireArg("kind", kind); err != nil {
+		return err
+	}
+	if err := validateOptionalName("name", req.Name); err != nil {
+		return err
+	}
+	if err := validateOptionalName("namespace", req.Namespace); err != nil {
+		return err
+	}
+	if err := validateSelector(selectorLabel, req.LabelSelector); err != nil {
+		return err
+	}
+	if err := validateSelector(selectorField, req.FieldSelector); err != nil {
+		return err
+	}
+	if req.Limit < 0 {
+		return fmt.Errorf("argument %q must not be negative, got %d", "limit", req.Limit)
+	}
+	if output != "" && output != outputSummary && output != outputFull {
+		return fmt.Errorf("invalid output %q: must be %q or %q", output, outputSummary, outputFull)
+	}
+	return nil
 }

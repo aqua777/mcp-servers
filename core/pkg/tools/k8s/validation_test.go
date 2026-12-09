@@ -61,3 +61,85 @@ func (s *validationTestSuite) TestAllowlistErrorsNameField() {
 	s.ErrorContains(err, "AllowedContexts")
 	s.ErrorContains(err, `"x"`)
 }
+
+type scopeTestSuite struct {
+	suite.Suite
+}
+
+func TestScopeTestSuite(t *testing.T) {
+	suite.Run(t, new(scopeTestSuite))
+}
+
+func (s *scopeTestSuite) TestCheckNamespaceScope() {
+	allowed := []string{"a", "c"}
+	cases := []struct {
+		name                     string
+		allowed                  []string
+		ns                       string
+		all, clusterScoped, isNS bool
+		wantErr                  string
+	}{
+		{name: "empty allowlist permits anything", ns: "zzz", all: true, clusterScoped: true},
+		{name: "allowed namespace", allowed: allowed, ns: "a"},
+		{name: "other namespace", allowed: allowed, ns: "b", wantErr: `namespace "b" is not allowed`},
+		{name: "all namespaces", allowed: allowed, all: true, wantErr: "all_namespaces"},
+		{name: "cluster scoped", allowed: allowed, clusterScoped: true, wantErr: "cluster-scoped"},
+		{name: "namespaces kind", allowed: allowed, clusterScoped: true, isNS: true},
+	}
+	for _, tc := range cases {
+		err := checkNamespaceScope(tc.allowed, tc.ns, tc.all, tc.clusterScoped, tc.isNS)
+		if tc.wantErr == "" {
+			s.NoError(err, tc.name)
+			continue
+		}
+		s.Require().ErrorIs(err, ErrScope, tc.name)
+		s.Contains(err.Error(), tc.wantErr, tc.name)
+		s.Contains(err.Error(), "a, c", tc.name)
+	}
+}
+
+func (s *scopeTestSuite) TestValidateName() {
+	s.NoError(validateName("name", "web-1.example"))
+	for _, bad := range []string{"Pod_1", "../x", "a/b", ""} {
+		err := validateName("namespace", bad)
+		s.Require().Error(err, bad)
+		s.Contains(err.Error(), `"namespace"`, bad)
+	}
+}
+
+func (s *scopeTestSuite) TestValidateSelector() {
+	s.NoError(validateSelector(selectorLabel, ""))
+	s.NoError(validateSelector(selectorLabel, "app=web,tier in (a,b)"))
+	s.NoError(validateSelector(selectorField, "status.phase=Running"))
+	err := validateSelector(selectorLabel, "a===b")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "label selector")
+	err = validateSelector(selectorField, "a")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "field selector")
+}
+
+func (s *scopeTestSuite) TestValidateGetArgs() {
+	ok := GetRequest{Name: "web", Namespace: "prod", LabelSelector: "a=b", FieldSelector: "x=y", Limit: 5}
+	s.NoError(validateGetArgs("pods", ok, ""))
+	s.NoError(validateGetArgs("pods", ok, outputFull))
+	cases := []struct {
+		kind    string
+		req     GetRequest
+		output  string
+		wantErr string
+	}{
+		{"", ok, "", `"kind"`},
+		{"pods", GetRequest{Name: "Pod_1"}, "", `"name"`},
+		{"pods", GetRequest{Namespace: "../x"}, "", `"namespace"`},
+		{"pods", GetRequest{LabelSelector: "a===b"}, "", "label selector"},
+		{"pods", GetRequest{FieldSelector: "a"}, "", "field selector"},
+		{"pods", GetRequest{Limit: -1}, "", `"limit"`},
+		{"pods", ok, "wide", `"wide"`},
+	}
+	for _, tc := range cases {
+		err := validateGetArgs(tc.kind, tc.req, tc.output)
+		s.Require().Error(err, tc.wantErr)
+		s.Contains(err.Error(), tc.wantErr)
+	}
+}

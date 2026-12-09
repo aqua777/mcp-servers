@@ -165,3 +165,54 @@ func truncateRecords(records []string, limit int) (text string, omittedRecords, 
 	}
 	return text + marker, omittedRecords, omittedBytes
 }
+
+// alignRows renders rows as left-aligned columns separated by two spaces.
+func alignRows(rows [][]string) string {
+	widths := map[int]int{}
+	for _, row := range rows {
+		for i, cell := range row {
+			widths[i] = max(widths[i], len(cell))
+		}
+	}
+	lines := make([]string, len(rows))
+	for r, row := range rows {
+		var sb strings.Builder
+		for i, cell := range row {
+			if i > 0 {
+				sb.WriteString("  ")
+			}
+			sb.WriteString(cell)
+			if i < len(row)-1 {
+				sb.WriteString(strings.Repeat(" ", widths[i]-len(cell)))
+			}
+		}
+		lines[r] = sb.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderTable renders a Table as aligned columns, preceded by a continuation
+// line when more results exist so truncation cannot hide the token.
+func renderTable(t *Table) string {
+	header := make([]string, len(t.Columns))
+	for i, col := range t.Columns {
+		header[i] = strings.ToUpper(col.Name)
+	}
+	rows := [][]string{header}
+	for _, row := range t.Rows {
+		cells := make([]string, len(row.Cells))
+		for i, cell := range row.Cells {
+			cells[i] = fmt.Sprint(cell)
+		}
+		rows = append(rows, cells)
+	}
+	text := alignRows(rows)
+	if t.Continue == "" {
+		return text
+	}
+	line := "continue: " + t.Continue
+	if t.RemainingItem != nil {
+		line += fmt.Sprintf("  remaining: %d", *t.RemainingItem)
+	}
+	return line + "\n" + text
+}

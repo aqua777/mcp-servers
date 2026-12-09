@@ -1,13 +1,19 @@
 package k8s
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -31,14 +37,24 @@ import (
 type recordedRequest struct {
 	Method string
 	Path   string
+	Query  string
+	Accept string
 	Auth   string
+}
+
+// stubResponse is a canned reply for one request path.
+type stubResponse struct {
+	Status int           // 0 means 200
+	Body   string        // JSON body
+	Delay  time.Duration // sleep before replying
 }
 
 // fakeAPI is an httptest API server that records every request.
 type fakeAPI struct {
 	*httptest.Server
-	mu   sync.Mutex
-	reqs []recordedRequest
+	mu     sync.Mutex
+	reqs   []recordedRequest
+	routes map[string]stubResponse // by URL path; unmatched paths get the default reply
 }
 
 // newFakeAPI starts a plain-HTTP fake API server answering GET requests with
@@ -60,9 +76,21 @@ func startFakeAPI(t *testing.T, start func(http.Handler) *httptest.Server) *fake
 	f := &fakeAPI{}
 	f.Server = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.reqs = append(f.reqs, recordedRequest{Method: r.Method, Path: r.URL.Path, Auth: r.Header.Get("Authorization")})
+		f.reqs = append(f.reqs, recordedRequest{
+			Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
+			Accept: r.Header.Get("Accept"), Auth: r.Header.Get("Authorization"),
+		})
+		route, routed := f.routes[r.URL.Path]
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if routed {
+			time.Sleep(route.Delay)
+			if route.Status != 0 {
+				w.WriteHeader(route.Status)
+			}
+			_, _ = w.Write([]byte(route.Body))
+			return
+		}
 		if r.URL.Path == "/version" {
 			_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
 			return
@@ -128,4 +156,133 @@ func readFile(t *testing.T, path string) []byte {
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return b
+}
+
+// requestsTo returns the recorded requests whose path equals path.
+func (f *fakeAPI) requestsTo(path string) []recordedRequest {
+	var out []recordedRequest
+	for _, r := range f.requests() {
+		if r.Path == path {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// connectClient connects an in-memory MCP client session to server.
+func connectClient(t *testing.T, server *mcp.Server) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, st, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// callTool invokes a tool and returns the protocol-level result.
+func callTool(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	require.NoError(t, err)
+	return res
+}
+
+// jsonBody marshals v for use as a stubResponse body.
+func jsonBody(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(b)
+}
+
+// apiResourceDoc builds one discovery resource entry.
+func apiResourceDoc(name, kind string, namespaced bool, shorts ...string) map[string]any {
+	return map[string]any{
+		"name": name, "singularName": "", "kind": kind, "namespaced": namespaced,
+		"shortNames": shorts, "verbs": []string{"get", "list"},
+	}
+}
+
+// discoveryRoutes serves a small cluster: core (pods, secrets, events, namespaces,
+// nodes), apps, events.k8s.io, metrics.k8s.io and the example.com CRD group.
+func discoveryRoutes(t *testing.T) map[string]stubResponse {
+	t.Helper()
+	group := func(name, version string) map[string]any {
+		gv := map[string]any{"groupVersion": name + "/" + version, "version": version}
+		return map[string]any{"name": name, "versions": []any{gv}, "preferredVersion": gv}
+	}
+	list := func(gv string, rs ...map[string]any) stubResponse {
+		return stubResponse{Body: jsonBody(t, map[string]any{"kind": "APIResourceList", "groupVersion": gv, "resources": rs})}
+	}
+	return map[string]stubResponse{
+		"/api": {Body: `{"kind":"APIVersions","versions":["v1"]}`},
+		"/apis": {Body: jsonBody(t, map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{
+			group("apps", "v1"), group("events.k8s.io", "v1"), group("metrics.k8s.io", "v1beta1"), group("example.com", "v1"),
+		}})},
+		"/api/v1": list("v1",
+			apiResourceDoc("pods", "Pod", true, "po"),
+			apiResourceDoc("pods/log", "Pod", true),
+			apiResourceDoc("secrets", "Secret", true),
+			apiResourceDoc("events", "Event", true, "ev"),
+			apiResourceDoc("namespaces", "Namespace", false, "ns"),
+			apiResourceDoc("nodes", "Node", false, "no")),
+		"/apis/apps/v1":                list("apps/v1", apiResourceDoc("deployments", "Deployment", true, "deploy")),
+		"/apis/events.k8s.io/v1":       list("events.k8s.io/v1", apiResourceDoc("events", "Event", true)),
+		"/apis/metrics.k8s.io/v1beta1": list("metrics.k8s.io/v1beta1", apiResourceDoc("pods", "PodMetrics", true)),
+		"/apis/example.com/v1":         list("example.com/v1", apiResourceDoc("widgets", "Widget", true, "wd")),
+	}
+}
+
+// tableDoc builds a server-side Table body. Each row is {name, status}.
+func tableDoc(t *testing.T, continueToken string, remaining *int64, cols []string, rows ...[]string) string {
+	t.Helper()
+	defs := make([]any, len(cols))
+	for i, c := range cols {
+		defs[i] = map[string]any{"name": c, "type": "string"}
+	}
+	outRows := make([]any, len(rows))
+	for i, r := range rows {
+		cells := make([]any, len(r))
+		for j, c := range r {
+			cells[j] = c
+		}
+		outRows[i] = map[string]any{"cells": cells, "object": map[string]any{
+			"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1",
+			"metadata": map[string]any{
+				"name": r[0], "namespace": "default", "uid": "uid-" + r[0],
+				"ownerReferences": []any{map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "owner-" + r[0], "uid": "own-" + r[0]}},
+			},
+		}}
+	}
+	meta := map[string]any{}
+	if continueToken != "" {
+		meta["continue"] = continueToken
+	}
+	if remaining != nil {
+		meta["remainingItemCount"] = *remaining
+	}
+	return jsonBody(t, map[string]any{
+		"kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": meta,
+		"columnDefinitions": defs, "rows": outRows,
+	})
+}
+
+// statusBody builds a metav1.Status failure body.
+func statusBody(code int, reason, message string) string {
+	return fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":%q,"reason":%q,"code":%d}`, message, reason, code)
+}
+
+// newRoutedCluster starts a fake API serving discoveryRoutes plus extra routes
+// and returns a Cluster (contexts "a" and "b") against it.
+func newRoutedCluster(t *testing.T, opts Options, extra map[string]stubResponse) (*kubeCluster, *fakeAPI) {
+	t.Helper()
+	api := newFakeAPI(t)
+	api.routes = discoveryRoutes(t)
+	maps.Copy(api.routes, extra)
+	opts.Kubeconfig = writeKubeconfig(t, testKubeconfig(api.URL, "a", "a", "b"))
+	return mustCluster(t, opts), api
 }

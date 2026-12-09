@@ -26,6 +26,7 @@ type clientSet struct {
 	typed     kubernetes.Interface
 	dynamic   dynamic.Interface
 	discovery discovery.DiscoveryInterface
+	kinds     *discoveryCache
 }
 
 // kubeCluster is the kubeconfig-backed Cluster implementation.
@@ -111,7 +112,8 @@ func buildClientSet(cfg *rest.Config, info ContextInfo) (*clientSet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating dynamic client: %w", err)
 	}
-	return &clientSet{info: info, restCfg: cfg, typed: typed, dynamic: dyn, discovery: typed.Discovery()}, nil
+	disc := typed.Discovery()
+	return &clientSet{info: info, restCfg: cfg, typed: typed, dynamic: dyn, discovery: disc, kinds: newDiscoveryCache(disc)}, nil
 }
 
 // checkContextSelectable returns an error when name is unknown or not allowed.

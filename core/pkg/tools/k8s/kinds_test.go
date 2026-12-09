@@ -1,0 +1,185 @@
+package k8s
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+type kindsTestSuite struct {
+	suite.Suite
+}
+
+func TestKindsTestSuite(t *testing.T) {
+	suite.Run(t, new(kindsTestSuite))
+}
+
+func (s *kindsTestSuite) TestResolveKind() {
+	c, _ := newRoutedCluster(s.T(), Options{}, nil)
+	cases := []struct{ kind, group, name string }{
+		{"pods", "", "pods"},
+		{"pod", "", "pods"},
+		{"po", "", "pods"},
+		{"Pod", "", "pods"},
+		{"deploy", "apps", "deployments"},
+		{"deployments.apps", "apps", "deployments"},
+		{"events.events.k8s.io", "events.k8s.io", "events"},
+		{"widgets", "example.com", "widgets"},
+		{"Widget", "example.com", "widgets"},
+		{"wd", "example.com", "widgets"},
+		{"events.core", "", "events"},
+	}
+	for _, tc := range cases {
+		got, err := c.ResolveKind(context.Background(), tc.kind)
+		s.Require().NoError(err, tc.kind)
+		s.Equal(tc.group, got.Group, tc.kind)
+		s.Equal(tc.name, got.Name, tc.kind)
+	}
+}
+
+func (s *kindsTestSuite) TestResolveKindPodsIgnoresMetricsGroup() {
+	c, _ := newRoutedCluster(s.T(), Options{}, nil)
+	got, err := c.ResolveKind(context.Background(), "pods")
+	s.Require().NoError(err)
+	s.Equal("", got.Group)
+	got, err = c.ResolveKind(context.Background(), "pods.metrics.k8s.io")
+	s.Require().NoError(err)
+	s.Equal("PodMetrics", got.Kind)
+}
+
+func (s *kindsTestSuite) TestResolveKindAmbiguousListsCandidates() {
+	c, _ := newRoutedCluster(s.T(), Options{}, nil)
+	_, err := c.ResolveKind(context.Background(), "events")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "ambiguous")
+	s.Contains(err.Error(), "events (v1)")
+	s.Contains(err.Error(), "events.events.k8s.io (events.k8s.io/v1)")
+	s.Contains(err.Error(), "qualify")
+}
+
+func (s *kindsTestSuite) TestResolveKindUnknown() {
+	c, _ := newRoutedCluster(s.T(), Options{}, nil)
+	_, err := c.ResolveKind(context.Background(), "gadgets")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "k8s_api_resources")
+}
+
+func (s *kindsTestSuite) TestResolveKindRefusesSecretsWithoutRequests() {
+	c, api := newRoutedCluster(s.T(), Options{}, nil)
+	for _, kind := range []string{"secrets", "secret", "Secret", " SECRETS "} {
+		_, err := c.ResolveKind(context.Background(), kind)
+		s.ErrorIs(err, ErrSecretsRefused, kind)
+	}
+	s.Empty(api.requests())
+}
+
+func (s *kindsTestSuite) TestSelectKindRefusesResolvedSecrets() {
+	_, err := selectKind("x", []APIResource{{Name: "secrets", Kind: "Secret"}})
+	s.ErrorIs(err, ErrSecretsRefused)
+}
+
+func (s *kindsTestSuite) TestDiscoveryIsCached() {
+	c, api := newRoutedCluster(s.T(), Options{}, nil)
+	for range 3 {
+		_, err := c.APIResources(context.Background(), APIResourceFilter{})
+		s.Require().NoError(err)
+	}
+	_, err := c.ResolveKind(context.Background(), "pods")
+	s.Require().NoError(err)
+	s.Len(api.requestsTo("/api"), 1)
+	s.Len(api.requestsTo("/apis"), 1)
+}
+
+func (s *kindsTestSuite) TestDiscoveryRebuiltAfterUseContext() {
+	c, api := newRoutedCluster(s.T(), Options{}, nil)
+	_, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().NoError(err)
+	_, err = c.UseContext(context.Background(), "b")
+	s.Require().NoError(err)
+	_, err = c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().NoError(err)
+	s.Len(api.requestsTo("/api"), 2)
+}
+
+func (s *kindsTestSuite) TestPartialDiscoveryReturnsResultsAndError() {
+	c, api := newRoutedCluster(s.T(), Options{}, map[string]stubResponse{
+		"/apis/apps/v1": {Status: 500, Body: statusBody(500, "InternalError", "boom")},
+	})
+	got, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().ErrorIs(err, ErrPartialDiscovery)
+	s.NotEmpty(got)
+	for _, r := range got {
+		s.NotEqual("apps", r.Group)
+	}
+	pods, err := c.ResolveKind(context.Background(), "pods")
+	s.Require().NoError(err)
+	s.Equal("pods", pods.Name)
+	_, err = c.ResolveKind(context.Background(), "deployments")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "partial")
+	s.Greater(len(api.requestsTo("/api")), 1, "partial results are not cached")
+}
+
+func (s *kindsTestSuite) TestDiscoveryFailureIsAPIError() {
+	c, _ := newRoutedCluster(s.T(), Options{}, map[string]stubResponse{
+		"/api":  {Status: 403, Body: statusBody(403, "Forbidden", "no")},
+		"/apis": {Status: 403, Body: statusBody(403, "Forbidden", "no")},
+	})
+	_, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().Error(err)
+	s.False(errors.Is(err, ErrPartialDiscovery))
+	var apiErr *APIError
+	s.Require().ErrorAs(err, &apiErr)
+	s.Equal("Forbidden", apiErr.Reason)
+	_, err = c.ResolveKind(context.Background(), "pods")
+	s.Require().Error(err)
+}
+
+func (s *kindsTestSuite) TestAPIResourcesCancelledContext() {
+	c, api := newRoutedCluster(s.T(), Options{}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.APIResources(ctx, APIResourceFilter{})
+	s.ErrorIs(err, context.Canceled)
+	s.Empty(api.requests())
+}
+
+func (s *kindsTestSuite) TestFilterResources() {
+	all := []APIResource{
+		{Group: "", Name: "pods", Namespaced: true},
+		{Group: "", Name: "nodes"},
+		{Group: "apps", Name: "deployments", Namespaced: true},
+	}
+	yes, no := true, false
+	s.Len(filterResources(all, APIResourceFilter{}), 3)
+	s.Len(filterResources(all, APIResourceFilter{Group: "core"}), 2)
+	s.Len(filterResources(all, APIResourceFilter{Group: "apps"}), 1)
+	s.Len(filterResources(all, APIResourceFilter{Namespaced: &yes}), 2)
+	s.Len(filterResources(all, APIResourceFilter{Namespaced: &no}), 1)
+	s.Len(filterResources(all, APIResourceFilter{Group: "core", Namespaced: &no}), 1)
+	s.Empty(filterResources(all, APIResourceFilter{Group: "nope"}))
+}
+
+func (s *kindsTestSuite) TestFlattenResourceLists() {
+	lists := []*metav1.APIResourceList{
+		nil,
+		{GroupVersion: "bad/version/x"},
+		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{
+			{Name: "deployments", Kind: "Deployment"},
+			{Name: "deployments/scale", Kind: "Scale"},
+		}},
+		{GroupVersion: "v1", APIResources: []metav1.APIResource{
+			{Name: "pods", Kind: "Pod", Group: "override", Version: "v9"},
+		}},
+	}
+	got := flattenResourceLists(lists)
+	s.Require().Len(got, 2)
+	s.Equal("apps", got[0].Group)
+	s.Equal("deployments", got[0].Name)
+	s.Equal("override", got[1].Group)
+	s.Equal("v9", got[1].Version)
+	s.Empty(flattenResourceLists(nil))
+}

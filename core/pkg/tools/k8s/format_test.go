@@ -175,3 +175,16 @@ func (s *formatTestSuite) TestFailWrappedAPIErrorKeepsStructure() {
 func (s *formatTestSuite) TestAPIErrorWithoutReasonOrAttrs() {
 	s.Equal("Error: oops", (&APIError{Message: "oops"}).Error())
 }
+
+func (s *formatTestSuite) TestRenderTable() {
+	t := &Table{
+		Columns: []TableColumn{{Name: "Name"}, {Name: "Status"}},
+		Rows:    []TableRow{{Cells: []any{"a", "Running"}}, {Cells: []any{"long-name", 3}}},
+	}
+	s.Equal("NAME       STATUS\na          Running\nlong-name  3", renderTable(t))
+	t.Continue = "tok"
+	s.Equal("continue: tok\nNAME       STATUS\na          Running\nlong-name  3", renderTable(t))
+	n := int64(2)
+	t.RemainingItem = &n
+	s.True(strings.HasPrefix(renderTable(t), "continue: tok  remaining: 2\n"))
+}

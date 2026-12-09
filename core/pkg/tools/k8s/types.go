@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // Options configures a Kubernetes MCP server instance. The zero value is valid
@@ -51,9 +53,6 @@ type ContextInfo struct {
 // Cluster is the read-only view of one Kubernetes cluster at a time. It is the
 // only way tool handlers reach the API server, and the seam used by unit tests.
 // Implementations are safe for concurrent use.
-//
-// Methods for resource reads, events, logs and metrics are added by the phases
-// that implement them.
 type Cluster interface {
 	// Current reports the active context.
 	Current() ContextInfo
@@ -69,6 +68,94 @@ type Cluster interface {
 	// (message lists allowed); client construction failed. On error the
 	// previously active context stays active.
 	UseContext(ctx context.Context, name string) (ContextInfo, error)
+
+	// APIResources lists discoverable resource kinds, optionally filtered by
+	// API group and/or namespaced-ness. Secrets are included in the listing.
+	// Errors: discovery failure; when discovery is partial, results gathered so
+	// far are returned together with an error wrapping ErrPartialDiscovery.
+	APIResources(ctx context.Context, f APIResourceFilter) ([]APIResource, error)
+
+	// ResolveKind maps a user-supplied kind (singular, plural, short name, or
+	// group-qualified such as "deployments.apps") to a unique resource.
+	// Errors: no match (message suggests k8s_api_resources); ambiguous match
+	// (candidates listed); ErrSecretsRefused when the match is core/v1 secrets.
+	ResolveKind(ctx context.Context, kind string) (APIResource, error)
+
+	// Table fetches one object or a list in server-side Table form.
+	// Errors: scope violations (ErrScope); API errors (Forbidden, NotFound, ...)
+	// as *APIError; timeout.
+	Table(ctx context.Context, req GetRequest) (*Table, error)
+
+	// Object fetches one object with managedFields and last-applied-configuration
+	// stripped.
+	// Errors: as Table.
+	Object(ctx context.Context, req GetRequest) (*unstructured.Unstructured, error)
+
+	// ObjectList fetches a list with each item cleaned like Object, honouring
+	// selectors, Limit and Continue; the continue token is in the list metadata.
+	// Namespaces items outside AllowedNamespaces are dropped.
+	// Errors: as Table.
+	ObjectList(ctx context.Context, req GetRequest) (*unstructured.UnstructuredList, error)
+}
+
+// APIResource is one discovered resource kind.
+type APIResource struct {
+	Group      string   `json:"group"`
+	Version    string   `json:"version"`
+	Name       string   `json:"name"` // plural, e.g. "deployments"
+	Kind       string   `json:"kind"` // e.g. "Deployment"
+	ShortNames []string `json:"shortNames"`
+	Namespaced bool     `json:"namespaced"`
+	Verbs      []string `json:"verbs"`
+}
+
+// APIResourceFilter narrows APIResources. Group "" matches all groups; the
+// core group is selected with the literal "core". Namespaced nil matches both.
+type APIResourceFilter struct {
+	Group      string
+	Namespaced *bool
+}
+
+// GetRequest identifies what Table and Object fetch.
+type GetRequest struct {
+	Resource      APIResource // already resolved via ResolveKind
+	Name          string      // empty = list
+	Namespace     string      // empty = the active context's default namespace
+	AllNamespaces bool
+	LabelSelector string
+	FieldSelector string
+	Limit         int64  // 0 = no limit
+	Continue      string // continue token from a previous call
+}
+
+// Table is the server-side Table representation of a list or single object.
+type Table struct {
+	Columns       []TableColumn
+	Rows          []TableRow
+	Continue      string // non-empty when more results exist
+	RemainingItem *int64 // nil when the server did not report it
+}
+
+// TableColumn names one printer column.
+type TableColumn struct {
+	Name string
+	Type string
+}
+
+// TableRow holds one object's cells plus the metadata needed to relate objects.
+type TableRow struct {
+	Cells     []any
+	Namespace string
+	Name      string
+	UID       string
+	Owners    []OwnerRef // from the row's PartialObjectMetadata
+}
+
+// OwnerRef is a trimmed metav1.OwnerReference.
+type OwnerRef struct {
+	Kind string
+	Name string
+	UID  string
 }
 
 // APIError is a Kubernetes API failure surfaced to the model.

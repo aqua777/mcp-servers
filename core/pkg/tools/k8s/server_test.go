@@ -10,6 +10,7 @@ import (
 	"github.com/aqua777/mcp-servers/core/pkg/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/suite"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 type serverTestSuite struct {
@@ -30,21 +31,11 @@ func (s *serverTestSuite) SetupTest() {
 
 // connect starts server over an in-memory transport and returns a client session.
 func (s *serverTestSuite) connect(server *mcp.Server) *mcp.ClientSession {
-	ctx := context.Background()
-	ct, st := mcp.NewInMemoryTransports()
-	ss, err := server.Connect(ctx, st, nil)
-	s.Require().NoError(err)
-	s.T().Cleanup(func() { _ = ss.Close() })
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
-	s.Require().NoError(err)
-	s.T().Cleanup(func() { _ = cs.Close() })
-	return cs
+	return connectClient(s.T(), server)
 }
 
 func (s *serverTestSuite) call(cs *mcp.ClientSession, tool string, args map[string]any) *mcp.CallToolResult {
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
-	s.Require().NoError(err)
-	return res
+	return callTool(s.T(), cs, tool, args)
 }
 
 func (s *serverTestSuite) newServer(opts any) *mcp.Server {
@@ -80,7 +71,9 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 	}
 	s.Require().Contains(byName, ToolListContexts)
 	s.Require().Contains(byName, ToolUseContext)
-	s.Len(byName, 2)
+	s.Require().Contains(byName, ToolAPIResources)
+	s.Require().Contains(byName, ToolGetResources)
+	s.Len(byName, 4)
 	for name, tl := range byName {
 		s.Require().NotNil(tl.Annotations, name)
 		if name == ToolUseContext {
@@ -169,6 +162,20 @@ func (c *stubCluster) UseContext(context.Context, string) (ContextInfo, error) {
 	return ContextInfo{}, c.ctxErr
 }
 
+func (c *stubCluster) APIResources(context.Context, APIResourceFilter) ([]APIResource, error) {
+	return nil, c.ctxErr
+}
+func (c *stubCluster) ResolveKind(context.Context, string) (APIResource, error) {
+	return APIResource{}, c.ctxErr
+}
+func (c *stubCluster) Table(context.Context, GetRequest) (*Table, error) { return nil, c.ctxErr }
+func (c *stubCluster) Object(context.Context, GetRequest) (*unstructured.Unstructured, error) {
+	return nil, c.ctxErr
+}
+func (c *stubCluster) ObjectList(context.Context, GetRequest) (*unstructured.UnstructuredList, error) {
+	return nil, c.ctxErr
+}
+
 func (s *serverTestSuite) TestHandlersReportClusterErrors() {
 	srv := newServerWith(&stubCluster{ctxErr: errors.New("kubeconfig unreadable")}, newTestFormatter(Options{}))
 	cs := s.connect(srv)
@@ -180,6 +187,14 @@ func (s *serverTestSuite) TestHandlersReportClusterErrors() {
 	res = s.call(cs, ToolUseContext, map[string]any{"name": "x"})
 	s.True(res.IsError)
 	s.Contains(res.Content[0].(*mcp.TextContent).Text, "kubeconfig unreadable")
+
+	res = s.call(cs, ToolAPIResources, nil)
+	s.True(res.IsError)
+	s.Contains(resultText(res), "kubeconfig unreadable")
+
+	res = s.call(cs, ToolGetResources, map[string]any{"kind": "pods"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "kubeconfig unreadable")
 }
 
 func (s *serverTestSuite) TestUseContextInvalidArguments() {
