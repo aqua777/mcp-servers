@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // formatter renders tool results in text or JSON and owns the context header,
@@ -68,10 +71,18 @@ func (f *formatter) header(ci ContextInfo, namespace string) string {
 	return h
 }
 
+// noLimit disables the non-log byte cap for payloads bounded elsewhere.
+const noLimit = math.MaxInt
+
 // ok wraps a successful result: text mode prepends header and applies the
 // non-log byte cap through truncateRecords; JSON mode returns an object with
 // `context`, `cluster`, `namespace` and `data` fields.
 func (f *formatter) ok(format string, ci ContextInfo, namespace string, text string, data any) (*mcp.CallToolResult, error) {
+	return f.okLimit(format, ci, namespace, text, data, f.maxBytes)
+}
+
+// okLimit is ok with an explicit byte cap for the text body.
+func (f *formatter) okLimit(format string, ci ContextInfo, namespace string, text string, data any, limit int) (*mcp.CallToolResult, error) {
 	if format == formatJSON {
 		body, err := json.MarshalIndent(okEnvelope{Context: ci.Name, Cluster: ci.Cluster, Namespace: namespace, Data: data}, "", "  ")
 		if err != nil {
@@ -79,7 +90,7 @@ func (f *formatter) ok(format string, ci ContextInfo, namespace string, text str
 		}
 		return textResult(string(body), false), nil
 	}
-	body, _, _ := truncateRecords(strings.Split(text, "\n"), f.maxBytes)
+	body, _, _ := truncateRecords(strings.Split(text, "\n"), limit)
 	return textResult(f.header(ci, namespace)+"\n"+body, false), nil
 }
 
@@ -215,4 +226,102 @@ func renderTable(t *Table) string {
 		line += fmt.Sprintf("  remaining: %d", *t.RemainingItem)
 	}
 	return line + "\n" + text
+}
+
+// eventEntry is the compact event view shown to the model.
+type eventEntry struct {
+	Time    string `json:"time"`
+	Type    string `json:"type"`
+	Reason  string `json:"reason"`
+	Object  string `json:"object"`
+	Count   int32  `json:"count"`
+	Message string `json:"message"`
+}
+
+// toEventEntries converts events into their compact view, keeping order.
+func toEventEntries(events []corev1.Event) []eventEntry {
+	out := make([]eventEntry, len(events))
+	for i := range events {
+		e := &events[i]
+		out[i] = eventEntry{
+			Time: eventTime(e).UTC().Format(time.RFC3339), Type: e.Type, Reason: e.Reason,
+			Object: e.InvolvedObject.Kind + "/" + e.InvolvedObject.Name, Count: max(e.Count, 1), Message: e.Message,
+		}
+	}
+	return out
+}
+
+// renderEvents renders events as aligned columns, oldest first.
+func renderEvents(events []corev1.Event) string {
+	if len(events) == 0 {
+		return "no events found"
+	}
+	rows := [][]string{{"LAST SEEN", "TYPE", "REASON", "OBJECT", "COUNT", "MESSAGE"}}
+	for _, e := range toEventEntries(events) {
+		rows = append(rows, []string{e.Time, e.Type, e.Reason, e.Object, fmt.Sprint(e.Count), e.Message})
+	}
+	return alignRows(rows)
+}
+
+// renderLogs renders log text, preceded by a marker when older output was dropped.
+func renderLogs(r LogResult) string {
+	if !r.Truncated {
+		return r.Text
+	}
+	return fmt.Sprintf("[truncated: %d bytes of older log output omitted]\n%s", r.OmittedBytes, r.Text)
+}
+
+// renderMetrics renders usage for target in millicores and MiB: per container
+// for pods, per node for nodes.
+func renderMetrics(target string, r *MetricsResult) string {
+	const mib = 1024 * 1024
+	if target == targetNodes {
+		rows := [][]string{{"NAME", "CPU", "MEMORY"}}
+		for _, n := range r.Nodes {
+			rows = append(rows, []string{n.Name, fmt.Sprintf("%dm", n.CPUMilli), fmt.Sprintf("%dMi", n.MemoryBytes/mib)})
+		}
+		return alignRows(rows)
+	}
+	rows := [][]string{{"NAMESPACE", "POD", "CONTAINER", "CPU", "MEMORY"}}
+	for _, p := range r.Pods {
+		for _, c := range p.Containers {
+			rows = append(rows, []string{p.Namespace, p.Name, c.Name, fmt.Sprintf("%dm", c.CPUMilli), fmt.Sprintf("%dMi", c.MemoryBytes/mib)})
+		}
+	}
+	return alignRows(rows)
+}
+
+// renderRollout renders a rollout verdict, counts and conditions.
+func renderRollout(st RolloutStatus) string {
+	verdict := st.Verdict
+	if st.Reason != "" {
+		verdict += " (" + st.Reason + ")"
+	}
+	lines := []string{
+		fmt.Sprintf("%s/%s: %s", st.Kind, st.Name, verdict),
+		fmt.Sprintf("desired: %d  updated: %d  ready: %d  available: %d", st.Desired, st.Updated, st.Ready, st.Available),
+	}
+	for _, c := range st.Conditions {
+		lines = append(lines, fmt.Sprintf("condition %s=%s reason=%s: %s", c.Type, c.Status, c.Reason, c.Message))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderChildren renders the owned-object tree, two spaces per level.
+func renderChildren(nodes []childNode, depth int) []string {
+	var lines []string
+	for _, n := range nodes {
+		lines = append(lines, strings.Repeat("  ", depth)+n.Kind+"/"+n.Name)
+		lines = append(lines, renderChildren(n.Children, depth+1)...)
+	}
+	return lines
+}
+
+// renderDescribe joins the object body, events and (when present) children.
+func renderDescribe(object string, events []corev1.Event, children []childNode) string {
+	text := object + "\n\nEvents:\n" + renderEvents(events)
+	if len(children) == 0 {
+		return text
+	}
+	return text + "\n\nChildren:\n" + strings.Join(renderChildren(children, 1), "\n")
 }

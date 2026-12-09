@@ -68,12 +68,19 @@ func isNamespacesKind(r APIResource) bool {
 	return r.Group == "" && r.Name == "namespaces"
 }
 
-// authorizeRequest resolves the target namespace and applies the secret
-// refusal and namespace scoping rules. It never touches the network.
+// authorizeRequest applies the secret refusal, then resolves the target
+// namespace and applies the namespace scoping rules. It never touches the network.
 func (c *kubeCluster) authorizeRequest(req GetRequest) (string, error) {
 	if isSecretResource(req.Resource) {
 		return "", ErrSecretsRefused
 	}
+	return c.authorizeScope(req)
+}
+
+// authorizeScope resolves the target namespace of req and applies the namespace
+// scoping rules. Only Resource.Namespaced and the namespace fields matter to
+// tools that do not read a resolved kind.
+func (c *kubeCluster) authorizeScope(req GetRequest) (string, error) {
 	ns, err := resolveNamespace(req, c.Current().Namespace)
 	if err != nil {
 		return "", err

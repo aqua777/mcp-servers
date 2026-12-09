@@ -143,3 +143,41 @@ func (s *scopeTestSuite) TestValidateGetArgs() {
 		s.Contains(err.Error(), tc.wantErr)
 	}
 }
+
+func (s *scopeTestSuite) TestParseSince() {
+	d, ts, err := parseSince("90s")
+	s.Require().NoError(err)
+	s.Nil(ts)
+	s.Equal(90*time.Second, *d)
+
+	d, ts, err = parseSince("2026-01-02T03:04:05Z")
+	s.Require().NoError(err)
+	s.Nil(d)
+	s.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), *ts)
+
+	for _, bad := range []string{"", "yesterday", "-5m", "0s", "2026-01-02"} {
+		d, ts, err = parseSince(bad)
+		s.Error(err, bad)
+		s.Nil(d)
+		s.Nil(ts)
+	}
+}
+
+func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
+	s.NoError(validateObjectArgs("pods", "web", ""))
+	s.ErrorContains(validateObjectArgs("", "web", ""), "kind")
+	s.ErrorContains(validateObjectArgs("pods", "", ""), "name")
+	s.ErrorContains(validateObjectArgs("pods", "web", "Bad_NS"), "namespace")
+
+	s.NoError(validateLogsArgs(logsArgs{Pod: "web", Container: "app", TailLines: 3}))
+	s.ErrorContains(validateLogsArgs(logsArgs{}), "pod")
+	s.ErrorContains(validateLogsArgs(logsArgs{Pod: "web", Container: "A_B"}), "container")
+	s.ErrorContains(validateLogsArgs(logsArgs{Pod: "web", Namespace: "A_B"}), "namespace")
+
+	s.NoError(validateEventsArgs(eventsArgs{ObjectKind: "pods", ObjectName: "web"}))
+	s.ErrorContains(validateEventsArgs(eventsArgs{Namespace: "A_B"}), "namespace")
+	s.ErrorContains(validateEventsArgs(eventsArgs{ObjectKind: "pods", ObjectName: "A_B"}), "object_name")
+
+	s.NoError(validateTopArgs(topArgs{Target: "nodes"}))
+	s.ErrorContains(validateTopArgs(topArgs{Target: "services"}), "target")
+}

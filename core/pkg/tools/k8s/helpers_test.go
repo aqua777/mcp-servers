@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -285,4 +286,98 @@ func newRoutedCluster(t *testing.T, opts Options, extra map[string]stubResponse)
 	maps.Copy(api.routes, extra)
 	opts.Kubeconfig = writeKubeconfig(t, testKubeconfig(api.URL, "a", "a", "b"))
 	return mustCluster(t, opts), api
+}
+
+// diagnosticRoutes extends discoveryRoutes with configmaps and the apps
+// workload kinds, then layers extra on top.
+func diagnosticRoutes(t *testing.T, extra map[string]stubResponse) map[string]stubResponse {
+	t.Helper()
+	routes := discoveryRoutes(t)
+	routes["/api/v1"] = stubResponse{Body: jsonBody(t, map[string]any{"kind": "APIResourceList", "groupVersion": "v1", "resources": []any{
+		apiResourceDoc("pods", "Pod", true, "po"),
+		apiResourceDoc("pods/log", "Pod", true),
+		apiResourceDoc("secrets", "Secret", true),
+		apiResourceDoc("configmaps", "ConfigMap", true, "cm"),
+		apiResourceDoc("events", "Event", true, "ev"),
+		apiResourceDoc("namespaces", "Namespace", false, "ns"),
+		apiResourceDoc("nodes", "Node", false, "no"),
+	}})}
+	routes["/apis/apps/v1"] = stubResponse{Body: jsonBody(t, map[string]any{"kind": "APIResourceList", "groupVersion": "apps/v1", "resources": []any{
+		apiResourceDoc("deployments", "Deployment", true, "deploy"),
+		apiResourceDoc("replicasets", "ReplicaSet", true, "rs"),
+		apiResourceDoc("statefulsets", "StatefulSet", true, "sts"),
+		apiResourceDoc("daemonsets", "DaemonSet", true, "ds"),
+	}})}
+	maps.Copy(routes, extra)
+	return routes
+}
+
+// serveTools starts a fake API with diagnosticRoutes and an MCP session over a
+// server bound to it.
+func serveTools(t *testing.T, opts Options, extra map[string]stubResponse) (*mcp.ClientSession, *fakeAPI) {
+	t.Helper()
+	api := newFakeAPI(t)
+	api.routes = diagnosticRoutes(t, extra)
+	opts.Kubeconfig = writeKubeconfig(t, testKubeconfig(api.URL, "a", "a"))
+	norm, err := normalizeOptions(opts)
+	require.NoError(t, err)
+	cluster, err := newCluster(norm)
+	require.NoError(t, err)
+	return connectClient(t, newServerWith(cluster, newFormatter(norm), norm)), api
+}
+
+// queryOf returns the decoded query of the last request to path.
+func (f *fakeAPI) queryOf(t *testing.T, path string) url.Values {
+	t.Helper()
+	reqs := f.requestsTo(path)
+	require.NotEmpty(t, reqs, path)
+	q, err := url.ParseQuery(reqs[len(reqs)-1].Query)
+	require.NoError(t, err)
+	return q
+}
+
+// eventDoc builds an Event for a Pod named pod. last may be empty; eventTime
+// (events.k8s.io style) is used instead when only it is given.
+func eventDoc(reason, typ, message, pod, last, eventTime string) map[string]any {
+	doc := map[string]any{
+		"metadata":       map[string]any{"name": reason + "." + pod, "namespace": "default"},
+		"involvedObject": map[string]any{"kind": "Pod", "name": pod, "namespace": "default"},
+		"reason":         reason, "type": typ, "message": message,
+	}
+	if last != "" {
+		doc["lastTimestamp"] = last
+	}
+	if eventTime != "" {
+		doc["eventTime"] = eventTime
+	}
+	return doc
+}
+
+// eventListBody serves events as an EventList.
+func eventListBody(t *testing.T, events ...map[string]any) stubResponse {
+	t.Helper()
+	items := make([]any, len(events))
+	for i, e := range events {
+		items[i] = e
+	}
+	return stubResponse{Body: jsonBody(t, map[string]any{"kind": "EventList", "apiVersion": "v1", "metadata": map[string]any{}, "items": items})}
+}
+
+// listBody serves items as a list of the given kind.
+func listBody(t *testing.T, kind string, items ...map[string]any) stubResponse {
+	t.Helper()
+	list := make([]any, len(items))
+	for i, it := range items {
+		list[i] = it
+	}
+	return stubResponse{Body: jsonBody(t, map[string]any{"kind": kind, "apiVersion": "v1", "metadata": map[string]any{}, "items": list})}
+}
+
+// objDoc builds a minimal object with an optional single owner UID.
+func objDoc(kind, name, uid, ownerUID string) map[string]any {
+	meta := map[string]any{"name": name, "namespace": "default", "uid": uid}
+	if ownerUID != "" {
+		meta["ownerReferences"] = []any{map[string]any{"apiVersion": "v1", "kind": "Owner", "name": "o", "uid": ownerUID}}
+	}
+	return map[string]any{"apiVersion": "v1", "kind": kind, "metadata": meta}
 }

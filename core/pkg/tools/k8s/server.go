@@ -13,10 +13,15 @@ import (
 
 // Tool names.
 const (
-	ToolListContexts = "k8s_list_contexts"
-	ToolUseContext   = "k8s_use_context"
-	ToolAPIResources = "k8s_api_resources"
-	ToolGetResources = "k8s_get_resources"
+	ToolListContexts  = "k8s_list_contexts"
+	ToolUseContext    = "k8s_use_context"
+	ToolAPIResources  = "k8s_api_resources"
+	ToolGetResources  = "k8s_get_resources"
+	ToolDescribe      = "k8s_describe"
+	ToolGetLogs       = "k8s_get_logs"
+	ToolGetEvents     = "k8s_get_events"
+	ToolTop           = "k8s_top"
+	ToolRolloutStatus = "k8s_rollout_status"
 )
 
 func init() {
@@ -25,8 +30,9 @@ func init() {
 
 // k8sServer binds the tool handlers to a Cluster and a formatter.
 type k8sServer struct {
-	cluster Cluster
-	fmt     *formatter
+	cluster          Cluster
+	fmt              *formatter
+	defaultTailLines int64
 }
 
 // parseOptions converts the factory's opts argument into normalized Options.
@@ -63,12 +69,13 @@ func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("k8s server: %w", err)
 	}
-	return newServerWith(cluster, newFormatter(options)), nil
+	return newServerWith(cluster, newFormatter(options), options), nil
 }
 
 // newServerWith registers the tools on a new MCP server over the given cluster.
-func newServerWith(cluster Cluster, f *formatter) *mcp.Server {
-	ks := &k8sServer{cluster: cluster, fmt: f}
+// opts must have passed through normalizeOptions.
+func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
+	ks := &k8sServer{cluster: cluster, fmt: f, defaultTailLines: opts.DefaultTailLines}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-k8s", Version: "1.0.0"}, &mcp.ServerOptions{})
 	notDestructive := false
 
@@ -127,7 +134,27 @@ func newServerWith(cluster Cluster, f *formatter) *mcp.Server {
 		},
 	}, ks.handleGetResources)
 
+	server.AddTool(describeTool(), ks.handleDescribe)
+	server.AddTool(logsTool(), ks.handleGetLogs)
+	server.AddTool(eventsTool(), ks.handleGetEvents)
+	server.AddTool(topTool(), ks.handleTop)
+	server.AddTool(rolloutTool(), ks.handleRolloutStatus)
+
 	return server
+}
+
+// formatProperty is the schema of the per-call `format` argument.
+func formatProperty() map[string]any {
+	return map[string]any{"type": "string", "enum": []string{formatText, formatJSON}, "description": "Response format"}
+}
+
+// respond wraps a successful result, converting an encoding failure into a tool error.
+func (ks *k8sServer) respond(format string, cur ContextInfo, namespace, text string, data any) *mcp.CallToolResult {
+	res, err := ks.fmt.ok(format, cur, namespace, text, data)
+	if err != nil {
+		return ks.fmt.fail(cur, err)
+	}
+	return res
 }
 
 // decodeArgs unmarshals tool arguments into dst; absent arguments leave dst unchanged.

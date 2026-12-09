@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -210,4 +211,77 @@ func validateGetArgs(kind string, req GetRequest, output string) error {
 		return fmt.Errorf("invalid output %q: must be %q or %q", output, outputSummary, outputFull)
 	}
 	return nil
+}
+
+const (
+	targetPods  = "pods"
+	targetNodes = "nodes"
+)
+
+// parseSince parses a Go duration or an RFC 3339 timestamp.
+//
+// Returns: exactly one of (*time.Duration, *time.Time) non-nil.
+// Errors:  value matches neither form, or a duration is not positive.
+func parseSince(value string) (*time.Duration, *time.Time, error) {
+	if d, err := time.ParseDuration(value); err == nil {
+		if d <= 0 {
+			return nil, nil, fmt.Errorf("invalid since %q: duration must be positive", value)
+		}
+		return &d, nil, nil
+	}
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return nil, &t, nil
+	}
+	return nil, nil, fmt.Errorf("invalid since %q: use a duration such as 90s or 5m, or an RFC 3339 timestamp", value)
+}
+
+// validateObjectArgs applies the rules shared by k8s_describe and
+// k8s_rollout_status: kind and name are required, namespace is optional.
+func validateObjectArgs(kind, name, namespace string) error {
+	if err := requireArg("kind", kind); err != nil {
+		return err
+	}
+	if err := validateName("name", name); err != nil {
+		return err
+	}
+	return validateOptionalName("namespace", namespace)
+}
+
+// validateLogsArgs applies the argument rules of k8s_get_logs.
+func validateLogsArgs(a logsArgs) error {
+	if err := validateName("pod", a.Pod); err != nil {
+		return err
+	}
+	if err := validateOptionalName("namespace", a.Namespace); err != nil {
+		return err
+	}
+	if err := validateOptionalName("container", a.Container); err != nil {
+		return err
+	}
+	if a.TailLines < 0 {
+		return fmt.Errorf("argument %q must not be negative, got %d", "tail_lines", a.TailLines)
+	}
+	return nil
+}
+
+// validateEventsArgs applies the argument rules of k8s_get_events.
+func validateEventsArgs(a eventsArgs) error {
+	if err := validateOptionalName("namespace", a.Namespace); err != nil {
+		return err
+	}
+	if (a.ObjectKind == "") != (a.ObjectName == "") {
+		return errors.New("arguments \"object_kind\" and \"object_name\" must be given together")
+	}
+	return validateOptionalName("object_name", a.ObjectName)
+}
+
+// validateTopArgs applies the argument rules of k8s_top.
+func validateTopArgs(a topArgs) error {
+	if a.Target != targetPods && a.Target != targetNodes {
+		return fmt.Errorf("invalid target %q: must be %q or %q", a.Target, targetPods, targetNodes)
+	}
+	if err := validateOptionalName("namespace", a.Namespace); err != nil {
+		return err
+	}
+	return validateSelector(selectorLabel, a.LabelSelector)
 }

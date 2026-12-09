@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/aqua777/mcp-servers/common"
 	"github.com/aqua777/mcp-servers/core/pkg/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/suite"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -73,7 +75,10 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 	s.Require().Contains(byName, ToolUseContext)
 	s.Require().Contains(byName, ToolAPIResources)
 	s.Require().Contains(byName, ToolGetResources)
-	s.Len(byName, 4)
+	for _, name := range []string{ToolDescribe, ToolGetLogs, ToolGetEvents, ToolTop, ToolRolloutStatus} {
+		s.Require().Contains(byName, name)
+	}
+	s.Len(byName, 9)
 	for name, tl := range byName {
 		s.Require().NotNil(tl.Annotations, name)
 		if name == ToolUseContext {
@@ -176,8 +181,27 @@ func (c *stubCluster) ObjectList(context.Context, GetRequest) (*unstructured.Uns
 	return nil, c.ctxErr
 }
 
+func (c *stubCluster) Events(context.Context, EventFilter) ([]corev1.Event, error) {
+	return nil, c.ctxErr
+}
+func (c *stubCluster) Logs(context.Context, LogRequest) (LogResult, error) {
+	return LogResult{}, c.ctxErr
+}
+func (c *stubCluster) Metrics(context.Context, MetricsRequest) (*MetricsResult, error) {
+	return nil, c.ctxErr
+}
+
+// diagnosticArgs are valid arguments for each Phase 3 tool.
+var diagnosticArgs = map[string]map[string]any{
+	ToolDescribe:      {"kind": "pods", "name": "p"},
+	ToolGetLogs:       {"pod": "p"},
+	ToolGetEvents:     {"object_kind": "pods", "object_name": "p"},
+	ToolTop:           {"target": "nodes"},
+	ToolRolloutStatus: {"kind": "deploy", "name": "d"},
+}
+
 func (s *serverTestSuite) TestHandlersReportClusterErrors() {
-	srv := newServerWith(&stubCluster{ctxErr: errors.New("kubeconfig unreadable")}, newTestFormatter(Options{}))
+	srv := newServerWith(&stubCluster{ctxErr: errors.New("kubeconfig unreadable")}, newTestFormatter(Options{}), Options{})
 	cs := s.connect(srv)
 
 	res := s.call(cs, ToolListContexts, nil)
@@ -195,6 +219,37 @@ func (s *serverTestSuite) TestHandlersReportClusterErrors() {
 	res = s.call(cs, ToolGetResources, map[string]any{"kind": "pods"})
 	s.True(res.IsError)
 	s.Contains(resultText(res), "kubeconfig unreadable")
+
+	for tool, args := range diagnosticArgs {
+		res = s.call(cs, tool, args)
+		s.True(res.IsError, tool)
+		s.Contains(resultText(res), "kubeconfig unreadable", tool)
+	}
+	res = s.call(cs, ToolGetEvents, nil)
+	s.True(res.IsError)
+	s.Contains(resultText(res), "kubeconfig unreadable")
+}
+
+func (s *serverTestSuite) TestDiagnosticHandlersRejectMalformedArguments() {
+	ks := &k8sServer{cluster: &stubCluster{}, fmt: newTestFormatter(Options{})}
+	handlers := map[string]mcp.ToolHandler{
+		ToolDescribe: ks.handleDescribe, ToolGetLogs: ks.handleGetLogs, ToolGetEvents: ks.handleGetEvents,
+		ToolTop: ks.handleTop, ToolRolloutStatus: ks.handleRolloutStatus,
+	}
+	for tool, handler := range handlers {
+		res, err := handler(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte("{")}})
+		s.Require().NoError(err, tool)
+		s.True(res.IsError, tool)
+		s.Contains(resultText(res), "invalid arguments", tool)
+		args := map[string]any{"format": "yaml"}
+		maps.Copy(args, diagnosticArgs[tool])
+		raw, err := json.Marshal(args)
+		s.Require().NoError(err)
+		res, err = handler(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: raw}})
+		s.Require().NoError(err, tool)
+		s.True(res.IsError, tool)
+		s.Contains(resultText(res), "invalid format", tool)
+	}
 }
 
 func (s *serverTestSuite) TestUseContextInvalidArguments() {

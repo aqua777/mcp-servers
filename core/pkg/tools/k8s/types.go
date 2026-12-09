@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -96,6 +97,18 @@ type Cluster interface {
 	// Namespaces items outside AllowedNamespaces are dropped.
 	// Errors: as Table.
 	ObjectList(ctx context.Context, req GetRequest) (*unstructured.UnstructuredList, error)
+
+	// Events lists events matching the filter, sorted by last timestamp ascending.
+	// Errors: scope violations; API errors.
+	Events(ctx context.Context, f EventFilter) ([]corev1.Event, error)
+
+	// Logs reads container logs, bounded by the request limits.
+	// Errors: ambiguous or unknown container (names listed); API errors; timeout.
+	Logs(ctx context.Context, req LogRequest) (LogResult, error)
+
+	// Metrics reads pod or node usage from the metrics API.
+	// Errors: ErrMetricsUnavailable on 404/503 (not retried); API errors.
+	Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error)
 }
 
 // APIResource is one discovered resource kind.
@@ -156,6 +169,69 @@ type OwnerRef struct {
 	Kind string
 	Name string
 	UID  string
+}
+
+// EventFilter selects events.
+type EventFilter struct {
+	Namespace     string // empty = active context default namespace
+	AllNamespaces bool
+	ObjectKind    string // with ObjectName, becomes an involvedObject field selector
+	ObjectName    string
+	WarningsOnly  bool
+}
+
+// LogRequest selects container logs. At most one of Since and SinceTime is set.
+type LogRequest struct {
+	Namespace string
+	Pod       string
+	Container string // empty = auto-select when the pod has exactly one
+	Previous  bool
+	TailLines int64 // already resolved against DefaultTailLines by the handler
+	Since     *time.Duration
+	SinceTime *time.Time
+}
+
+// LogResult is the bounded log text for one container.
+type LogResult struct {
+	Container    string
+	Text         string
+	Truncated    bool
+	OmittedBytes int // bytes dropped from the start (oldest) when Truncated
+}
+
+// MetricsRequest selects pod or node usage.
+type MetricsRequest struct {
+	Target        string // "pods" or "nodes"
+	Namespace     string
+	AllNamespaces bool
+	LabelSelector string
+}
+
+// MetricsResult carries exactly one of Pods or Nodes, matching the request Target.
+type MetricsResult struct {
+	Pods  []PodUsage
+	Nodes []NodeUsage
+}
+
+// PodUsage is per-container usage for one pod.
+type PodUsage struct {
+	Namespace  string
+	Name       string
+	Containers []ContainerUsage
+}
+
+// ContainerUsage is CPU (millicores) and memory (bytes) for one container.
+type ContainerUsage struct {
+	Name        string
+	CPUMilli    int64
+	MemoryBytes int64
+}
+
+// NodeUsage is CPU (millicores) and memory (bytes) for one node.
+type NodeUsage struct {
+	Name        string
+	CPUMilli    int64
+	MemoryBytes int64
 }
 
 // APIError is a Kubernetes API failure surfaced to the model.

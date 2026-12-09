@@ -320,7 +320,7 @@ func (s *resourcesTestSuite) serve(opts Options, extra map[string]stubResponse) 
 	s.Require().NoError(err)
 	cluster, err := newCluster(norm)
 	s.Require().NoError(err)
-	return connectClient(s.T(), newServerWith(cluster, newFormatter(norm))), api
+	return connectClient(s.T(), newServerWith(cluster, newFormatter(norm), norm)), api
 }
 
 func (s *resourcesTestSuite) TestHandlerAPIResources() {
