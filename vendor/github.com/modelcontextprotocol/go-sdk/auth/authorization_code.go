@@ -14,7 +14,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/internal/authutil"
+	"github.com/modelcontextprotocol/go-sdk/internal/util"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 )
@@ -31,19 +35,34 @@ type ClientIDMetadataDocumentConfig struct {
 
 // DynamicClientRegistrationConfig is used to configure dynamic client registration per
 // https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#dynamic-client-registration.
+//
+// The client registered with an authorization server is reused by later
+// authorizations with that server, for the lifetime of the
+// [AuthorizationCodeHandler]. It is registered again if its client secret has
+// expired, or if an authorization that used it fails.
 type DynamicClientRegistrationConfig struct {
 	// Metadata to be used in dynamic client registration request as per
 	// https://datatracker.ietf.org/doc/html/rfc7591#section-2.
+	//
+	// If Metadata.ApplicationType is empty, it will be inferred from
+	// Metadata.RedirectURIs. When set, it will be validated against the inferred type
+	// and an error will be returned if they conflict.
 	Metadata *oauthex.ClientRegistrationMetadata
 }
 
 // AuthorizationResult is the result of an authorization flow.
-// It is returned by [AuthorizationCodeHandler].AuthorizationCodeFetcher implementations.
+// It is returned by [AuthorizationCodeFetcher] implementations.
 type AuthorizationResult struct {
 	// Code is the authorization code obtained from the authorization server.
 	Code string
 	// State string returned by the authorization server.
 	State string
+	// Iss is the issuer identifier returned by the authorization server in the
+	// authorization response per [RFC 9207]. The AuthorizationCodeFetcher should
+	// populate this from the "iss" query parameter in the redirect URI if present.
+	//
+	// [RFC 9207]: https://www.rfc-editor.org/rfc/rfc9207
+	Iss string
 }
 
 // AuthorizationArgs is the input to [AuthorizationCodeFetcher].
@@ -85,6 +104,37 @@ type AuthorizationCodeHandlerConfig struct {
 	// See [AuthorizationCodeFetcher] for details.
 	AuthorizationCodeFetcher AuthorizationCodeFetcher
 
+	// ScopeFilter, if non-nil, is called with the scopes discovered from the
+	// protected resource metadata (or WWW-Authenticate challenge) and returns
+	// the scopes to request during authorization. It gives the client full
+	// control to narrow, extend, or reorder that set — e.g. dropping Gmail's
+	// gmail.metadata, which the Gmail API refuses to combine with the search "q"
+	// parameter even alongside gmail.readonly. It runs before offline_access
+	// (see RequestRefreshToken) and the step-up union, so neither is affected.
+	ScopeFilter func(discovered []string) []string
+
+	// RequestRefreshToken indicates that the client intends to use refresh
+	// tokens and is capable of storing them securely.
+	//
+	// When true and the Authorization Server metadata contains "offline_access"
+	// in its scopes_supported, the client adds "offline_access" to the
+	// requested scopes.
+	//
+	// When using Dynamic Client Registration, callers should include
+	// "refresh_token" in [DynamicClientRegistrationConfig].Metadata.GrantTypes
+	// directly to advertise refresh token support to the Authorization Server.
+	//
+	// When using Client ID Metadata Document, the document hosted at the
+	// Client ID URL should include "refresh_token" in its grant_types.
+	//
+	// See https://modelcontextprotocol.io/seps/2207-oidc-refresh-token-guidance.
+	RequestRefreshToken bool
+
+	// AcceptUnadvertisedIss accepts a matching RFC 9207 iss even when the
+	// authorization server metadata omits authorization_response_iss_parameter_supported.
+	// The zero value (false) keeps the historical reject-unadvertised-iss behavior.
+	AcceptUnadvertisedIss bool
+
 	// Client is an optional HTTP client to use for HTTP requests.
 	// It is used for the following requests:
 	//  - Fetching Protected Resource Metadata
@@ -96,7 +146,28 @@ type AuthorizationCodeHandlerConfig struct {
 	// such as SSRF protections, see
 	// https://modelcontextprotocol.io/docs/tutorials/security/security_best_practices#server-side-request-forgery-ssrf
 	// If not provided, http.DefaultClient will be used.
+	// Unless Client sets CheckRedirect, the registration and token requests
+	// follow a redirect only within the origin of the request and only if it
+	// keeps the method.
 	Client *http.Client
+
+	// NewTokenSource is an optional function that can be set to construct the
+	// token source that will be used by the [AuthorizationCodeHandler]. If
+	// non-nil, it is called after the authorization code is successfully
+	// exchanged for a token in [AuthorizationCodeHandler.Authorize]
+	// to obtain the [oauth2.TokenSource] returned by
+	// [AuthorizationCodeHandler.TokenSource]. Implementations must use the
+	// provided context, which is properly configured for constructing a
+	// TokenSource. The default is to call [oauth2.Config.TokenSource].
+	NewTokenSource func(context.Context, *oauth2.Config, *oauth2.Token) (oauth2.TokenSource, error)
+
+	// InitialTokenSource is an optional field that can be set to inject the
+	// token source that will be used by the [AuthorizationCodeHandler]. If
+	// non-nil, it is set as the token source that will be returned by
+	// [AuthorizationCodeHandler.TokenSource] during handler initialization.
+	// The default is nil, which means no token source has been set initially,
+	// and will trigger a call to [AuthorizationCodeHandler.Authorize].
+	InitialTokenSource oauth2.TokenSource
 }
 
 // AuthorizationCodeHandler is an implementation of [OAuthHandler] that uses
@@ -104,13 +175,25 @@ type AuthorizationCodeHandlerConfig struct {
 type AuthorizationCodeHandler struct {
 	config *AuthorizationCodeHandlerConfig
 
+	// mu protects concurrent access to tokenSource, grantedScopes and registrations.
+	mu sync.RWMutex
+
 	// tokenSource is the token source to use for authorization.
 	tokenSource oauth2.TokenSource
+
+	// grantedScopes maps authorization server issuer to the list of scopes granted by that issuer.
+	grantedScopes map[string][]string
+
+	// registrations maps authorization server issuer to the client registered
+	// with it through dynamic client registration.
+	registrations map[string]*resolvedClientConfig
 }
 
 var _ OAuthHandler = (*AuthorizationCodeHandler)(nil)
 
 func (h *AuthorizationCodeHandler) TokenSource(ctx context.Context) (oauth2.TokenSource, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	return h.tokenSource, nil
 }
 
@@ -129,8 +212,10 @@ func NewAuthorizationCodeHandler(config *AuthorizationCodeHandlerConfig) (*Autho
 	if config.AuthorizationCodeFetcher == nil {
 		return nil, errors.New("AuthorizationCodeFetcher is required")
 	}
-	if config.ClientIDMetadataDocumentConfig != nil && !isNonRootHTTPSURL(config.ClientIDMetadataDocumentConfig.URL) {
-		return nil, fmt.Errorf("client ID metadata document URL must be a non-root HTTPS URL")
+	if config.ClientIDMetadataDocumentConfig != nil {
+		if err := validateClientIDMetadataDocumentURL(config.ClientIDMetadataDocumentConfig.URL); err != nil {
+			return nil, err
+		}
 	}
 	if config.PreregisteredClient != nil {
 		if err := config.PreregisteredClient.Validate(); err != nil {
@@ -150,6 +235,12 @@ func NewAuthorizationCodeHandler(config *AuthorizationCodeHandlerConfig) (*Autho
 		} else if !slices.Contains(dCfg.Metadata.RedirectURIs, config.RedirectURL) {
 			return nil, fmt.Errorf("RedirectURL %q is not in the list of allowed redirect URIs for dynamic client registration", config.RedirectURL)
 		}
+		applicationType := inferApplicationType(dCfg.Metadata.RedirectURIs)
+		if dCfg.Metadata.ApplicationType == "" {
+			dCfg.Metadata.ApplicationType = applicationType
+		} else if dCfg.Metadata.ApplicationType != applicationType {
+			return nil, fmt.Errorf("application type %q conflicts with the application type inferred from redirect URIs", dCfg.Metadata.ApplicationType)
+		}
 	}
 	if config.RedirectURL == "" {
 		// If the RedirectURL was supposed to be set by the dynamic client registration,
@@ -159,21 +250,71 @@ func NewAuthorizationCodeHandler(config *AuthorizationCodeHandlerConfig) (*Autho
 	if config.Client == nil {
 		config.Client = http.DefaultClient
 	}
-	return &AuthorizationCodeHandler{config: config}, nil
+	return &AuthorizationCodeHandler{
+		config:        config,
+		tokenSource:   config.InitialTokenSource,
+		grantedScopes: make(map[string][]string),
+		registrations: make(map[string]*resolvedClientConfig),
+	}, nil
 }
 
-func isNonRootHTTPSURL(u string) bool {
+// validateClientIDMetadataDocumentURL checks the client identifier URL
+// restrictions in draft-ietf-oauth-client-id-metadata-document-00 §3.
+// A query is left alone: that draft says SHOULD NOT, not MUST NOT.
+func validateClientIDMetadataDocumentURL(u string) error {
 	pu, err := url.Parse(u)
-	if err != nil {
-		return false
+	if err != nil || pu.Scheme != "https" || pu.Path == "" {
+		return errors.New("client ID metadata document URL must be a non-root HTTPS URL")
 	}
-	return pu.Scheme == "https" && pu.Path != ""
+	if pu.User != nil {
+		return errors.New("client ID metadata document URL must not include a username or password")
+	}
+	// url.Parse drops an empty fragment, so look for "#" in the raw URL.
+	if strings.Contains(u, "#") {
+		return errors.New("client ID metadata document URL must not include a fragment")
+	}
+	for _, seg := range strings.Split(pu.Path, "/") {
+		if seg == "." || seg == ".." {
+			return errors.New("client ID metadata document URL must not contain dot path segments")
+		}
+	}
+	return nil
+}
+
+// inferApplicationType returns an application type based on the redirect URIs.
+func inferApplicationType(redirectURIs []string) string {
+	hasNative := false
+	hasWeb := false
+	for _, uri := range redirectURIs {
+		u, err := url.Parse(uri)
+		if err != nil {
+			return ""
+		}
+		switch u.Scheme {
+		case "http", "https":
+			if util.IsLoopback(u.Hostname()) {
+				hasNative = true
+			} else {
+				hasWeb = true
+			}
+		default:
+			hasNative = true
+		}
+	}
+
+	if hasNative && hasWeb {
+		return ""
+	}
+	if hasNative {
+		return "native"
+	}
+	return "web"
 }
 
 // Authorize performs the authorization flow.
 // It is designed to perform the whole Authorization Code Grant flow.
 // On success, [AuthorizationCodeHandler.TokenSource] will return a token source with the fetched token.
-func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) (err error) {
 	defer resp.Body.Close()
 	defer io.Copy(io.Discard, resp.Body)
 
@@ -197,6 +338,9 @@ func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Requ
 	}
 
 	asm, err := GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], h.config.Client)
+	if err == nil && asm != nil {
+		err = authutil.CheckPKCESupport(asm.CodeChallengeMethodsSupported, prm.AuthorizationServers[0])
+	}
 	if err != nil {
 		return fmt.Errorf("failed to get authorization server metadata: %w", err)
 	}
@@ -216,11 +360,43 @@ func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Requ
 	if err != nil {
 		return err
 	}
-
-	scps := scopesFromChallenges(wwwChallenges)
-	if len(scps) == 0 && len(prm.ScopesSupported) > 0 {
-		scps = prm.ScopesSupported
+	if resolvedClientConfig.registrationType == registrationTypeDynamic {
+		// The registered client may be why this attempt failed, for example
+		// because the authorization server has deleted it since. Forget it, so
+		// that the next attempt registers a new one.
+		defer func() {
+			if err != nil {
+				h.forgetDynamicRegistration(asm.Issuer, resolvedClientConfig)
+			}
+		}()
 	}
+
+	requestedScopes := scopesFromChallenges(wwwChallenges)
+	if len(requestedScopes) == 0 && len(prm.ScopesSupported) > 0 {
+		requestedScopes = prm.ScopesSupported
+	}
+
+	// Let the client adjust the discovered scopes before offline_access and the
+	// step-up union below so neither is affected.
+	if h.config.ScopeFilter != nil {
+		requestedScopes = h.config.ScopeFilter(requestedScopes)
+	}
+
+	// SEP-2207: when the client desires refresh tokens and the Authorization
+	// Server advertises offline_access support, add it to the requested scopes.
+	if h.config.RequestRefreshToken &&
+		slices.Contains(asm.ScopesSupported, "offline_access") &&
+		!slices.Contains(requestedScopes, "offline_access") {
+		requestedScopes = append(requestedScopes, "offline_access")
+	}
+
+	// Accumulate scopes: union previously granted scopes with the newly
+	// challenged scopes so that step-up authorization does not lose
+	// permissions granted in earlier rounds (SEP-2350).
+	h.mu.RLock()
+	granted := h.grantedScopes[asm.Issuer]
+	h.mu.RUnlock()
+	requestedScopes = authutil.UnionScopes(granted, requestedScopes)
 
 	cfg := &oauth2.Config{
 		ClientID:     resolvedClientConfig.clientID,
@@ -232,7 +408,7 @@ func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Requ
 			AuthStyle: resolvedClientConfig.authStyle,
 		},
 		RedirectURL: h.config.RedirectURL,
-		Scopes:      scps,
+		Scopes:      requestedScopes,
 	}
 
 	authRes, err := h.getAuthorizationCode(ctx, cfg, prm.Resource)
@@ -240,19 +416,36 @@ func (h *AuthorizationCodeHandler) Authorize(ctx context.Context, req *http.Requ
 		// Purposefully leaving the error unwrappable so it can be handled by the caller.
 		return err
 	}
+	if err := validateIssuerResponse(authRes.Iss, asm.Issuer, asm.AuthorizationResponseIssParameterSupported, h.config.AcceptUnadvertisedIss); err != nil {
+		return err
+	}
 
-	return h.exchangeAuthorizationCode(ctx, cfg, authRes, prm.Resource)
+	err = h.exchangeAuthorizationCode(ctx, cfg, authRes, prm.Resource)
+	if err != nil {
+		return err
+	}
+
+	return h.updateGrantedScopes(asm.Issuer, requestedScopes)
 }
 
 // resourceMetadataURLFromChallenges returns a resource metadata URL from the given "WWW-Authenticate" header challenges,
-// or the empty string if there is none.
+// preferring a "Bearer" challenge and otherwise the first other scheme that carries one. It returns the empty string if
+// there is none.
 func resourceMetadataURLFromChallenges(cs []oauthex.Challenge) string {
+	var fallback string
 	for _, c := range cs {
-		if u := c.Params["resource_metadata"]; u != "" {
+		u := c.Params["resource_metadata"]
+		if u == "" {
+			continue
+		}
+		if strings.EqualFold(c.Scheme, "Bearer") {
 			return u
 		}
+		if fallback == "" {
+			fallback = u
+		}
 	}
-	return ""
+	return fallback
 }
 
 // scopesFromChallenges returns the scopes from the given "WWW-Authenticate" header challenges.
@@ -364,6 +557,9 @@ type resolvedClientConfig struct {
 	clientID         string
 	clientSecret     string
 	authStyle        oauth2.AuthStyle
+	// secretExpiresAt is when clientSecret expires, or zero if it does not.
+	// It is only set for dynamic client registration.
+	secretExpiresAt time.Time
 }
 
 func selectTokenAuthMethod(supported []string) oauth2.AuthStyle {
@@ -415,6 +611,9 @@ func (h *AuthorizationCodeHandler) handleRegistration(ctx context.Context, asm *
 	// 2. Attempt to use pre-registered client configuration.
 	preCfg := h.config.PreregisteredClient
 	if preCfg != nil {
+		if preCfg.Issuer != "" && !authutil.IssuersEqual(preCfg.Issuer, asm.Issuer) {
+			return nil, fmt.Errorf("authorization server issuer %q does not match pre-registered credentials issuer %q", asm.Issuer, preCfg.Issuer)
+		}
 		authStyle := selectTokenAuthMethod(asm.TokenEndpointAuthMethodsSupported)
 		clientSecret := ""
 		if preCfg.ClientSecretAuth != nil {
@@ -430,6 +629,9 @@ func (h *AuthorizationCodeHandler) handleRegistration(ctx context.Context, asm *
 	// 3. Attempt to use dynamic client registration.
 	dcrCfg := h.config.DynamicClientRegistrationConfig
 	if dcrCfg != nil && asm.RegistrationEndpoint != "" {
+		if cfg := h.dynamicRegistration(asm.Issuer); cfg != nil {
+			return cfg, nil
+		}
 		regResp, err := oauthex.RegisterClient(ctx, asm.RegistrationEndpoint, dcrCfg.Metadata, h.config.Client)
 		if err != nil {
 			return nil, fmt.Errorf("failed to register client: %w", err)
@@ -439,10 +641,36 @@ func (h *AuthorizationCodeHandler) handleRegistration(ctx context.Context, asm *
 			clientID:         regResp.ClientID,
 			clientSecret:     regResp.ClientSecret,
 			authStyle:        authMethodToStyle(regResp.TokenEndpointAuthMethod),
+			secretExpiresAt:  regResp.ClientSecretExpiresAt,
 		}
+		h.mu.Lock()
+		h.registrations[asm.Issuer] = cfg
+		h.mu.Unlock()
 		return cfg, nil
 	}
 	return nil, fmt.Errorf("no configured client registration methods are supported by the authorization server")
+}
+
+// dynamicRegistration returns the client registered with issuer by an earlier
+// authorization, or nil if there is none or its client secret has expired.
+func (h *AuthorizationCodeHandler) dynamicRegistration(issuer string) *resolvedClientConfig {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	cfg := h.registrations[issuer]
+	if cfg == nil || (!cfg.secretExpiresAt.IsZero() && !time.Now().Before(cfg.secretExpiresAt)) {
+		return nil
+	}
+	return cfg
+}
+
+// forgetDynamicRegistration drops the client registered with issuer, unless
+// another authorization has replaced it since cfg was returned.
+func (h *AuthorizationCodeHandler) forgetDynamicRegistration(issuer string, cfg *resolvedClientConfig) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.registrations[issuer] == cfg {
+		delete(h.registrations, issuer)
+	}
 }
 
 type authResult struct {
@@ -452,7 +680,7 @@ type authResult struct {
 	usedCodeVerifier string
 }
 
-// getAuthorizationCode uses the [AuthorizationCodeHandler.AuthorizationCodeFetcher]
+// getAuthorizationCode uses the [AuthorizationCodeFetcher]
 // to obtain an authorization code.
 func (h *AuthorizationCodeHandler) getAuthorizationCode(ctx context.Context, cfg *oauth2.Config, resourceURL string) (*authResult, error) {
 	codeVerifier := oauth2.GenerateVerifier()
@@ -477,6 +705,36 @@ func (h *AuthorizationCodeHandler) getAuthorizationCode(ctx context.Context, cfg
 	}, nil
 }
 
+// validateIssuerResponse validates the "iss" parameter in an authorization response
+// per [RFC 9207]. When the server advertises authorization_response_iss_parameter_supported,
+// iss is required and must match expectedIssuer. When it does not advertise support,
+// an empty iss is accepted; a present iss is compared to expectedIssuer (RFC 9207 §2.4)
+// and a mismatch is always rejected. A matching unadvertised iss is accepted only when
+// acceptUnadvertisedIss is true (local policy); the default is the historical reject.
+//
+// [RFC 9207]: https://www.rfc-editor.org/rfc/rfc9207
+func validateIssuerResponse(iss, expectedIssuer string, issParameterSupported, acceptUnadvertisedIss bool) error {
+	if issParameterSupported {
+		if iss == "" {
+			return fmt.Errorf("authorization server advertises RFC 9207 iss parameter support but none was received in the authorization response")
+		}
+		if iss != expectedIssuer {
+			return fmt.Errorf("authorization response issuer %q does not match expected issuer %q", iss, expectedIssuer)
+		}
+		return nil
+	}
+	if iss == "" {
+		return nil
+	}
+	if iss != expectedIssuer {
+		return fmt.Errorf("authorization response issuer %q does not match expected issuer %q", iss, expectedIssuer)
+	}
+	if !acceptUnadvertisedIss {
+		return fmt.Errorf("authorization server does not advertise RFC 9207 iss parameter support but iss was received in the authorization response")
+	}
+	return nil
+}
+
 // exchangeAuthorizationCode exchanges the authorization code for a token
 // and stores it in a token source.
 func (h *AuthorizationCodeHandler) exchangeAuthorizationCode(ctx context.Context, cfg *oauth2.Config, authResult *authResult, resourceURL string) error {
@@ -484,11 +742,66 @@ func (h *AuthorizationCodeHandler) exchangeAuthorizationCode(ctx context.Context
 		oauth2.VerifierOption(authResult.usedCodeVerifier),
 		oauth2.SetAuthURLParam("resource", resourceURL),
 	}
-	clientCtx := context.WithValue(ctx, oauth2.HTTPClient, h.config.Client)
+	client := util.RestrictRedirects(h.config.Client)
+	clientCtx := context.WithValue(ctx, oauth2.HTTPClient, client)
 	token, err := cfg.Exchange(clientCtx, authResult.Code, opts...)
 	if err != nil {
 		return fmt.Errorf("token exchange failed: %w", err)
 	}
-	h.tokenSource = cfg.TokenSource(clientCtx, token)
+	// The token source outlives this authorization request: it is stored on the
+	// handler and used by the transport for the lifetime of the connection. The
+	// oauth2 library captures the context passed to TokenSource and reuses it for
+	// every subsequent token refresh (see golang.org/x/oauth2: tokenRefresher
+	// retains the context and passes it to each refresh round-trip). Binding it to
+	// the per-request ctx makes all later refreshes fail with "context canceled"
+	// once that request (or the connect operation that triggered authorization)
+	// completes. Use a background context that still carries the configured HTTP
+	// client so refreshes keep working for the life of the token source.
+	refreshCtx := context.WithValue(context.Background(), oauth2.HTTPClient, client)
+	var ts oauth2.TokenSource
+	if h.config.NewTokenSource == nil {
+		if token.RefreshToken == "" {
+			// cfg.TokenSource would fail once the access token expires, and the
+			// transport would then give up instead of re-authorizing. Keep
+			// returning the token so that the server's 401 starts a new
+			// authorization.
+			ts = oauth2.StaticTokenSource(token)
+		} else {
+			ts = cfg.TokenSource(refreshCtx, token)
+		}
+	} else {
+		var err error
+		ts, err = h.config.NewTokenSource(refreshCtx, cfg, token)
+		if err != nil {
+			return fmt.Errorf("constructing token source failed: %w", err)
+		}
+	}
+	h.mu.Lock()
+	h.tokenSource = ts
+	h.mu.Unlock()
+	return nil
+}
+
+// updateGrantedScopes updates the granted scopes based on the token source and requested scopes.
+func (h *AuthorizationCodeHandler) updateGrantedScopes(issuer string, requestedScopes []string) error {
+	h.mu.RLock()
+	ts := h.tokenSource
+	h.mu.RUnlock()
+
+	if ts == nil {
+		return nil
+	}
+	tok, err := ts.Token()
+	if err != nil {
+		return err
+	}
+
+	h.mu.Lock()
+	if tokenScopes := authutil.ScopesFromToken(tok); tokenScopes == nil {
+		h.grantedScopes[issuer] = requestedScopes
+	} else {
+		h.grantedScopes[issuer] = tokenScopes
+	}
+	h.mu.Unlock()
 	return nil
 }
