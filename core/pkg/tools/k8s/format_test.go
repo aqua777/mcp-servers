@@ -47,7 +47,7 @@ func (s *formatTestSuite) TestResolveFormatPrecedence() {
 
 	got, err = newTestFormatter(Options{AIMode: true}).resolveFormat("")
 	s.Require().NoError(err)
-	s.Equal("json", got)
+	s.Equal("text", got) // AIMode keeps the compact text default
 	got, err = newTestFormatter(Options{AIMode: true}).resolveFormat("text")
 	s.Require().NoError(err)
 	s.Equal("text", got)
@@ -153,10 +153,18 @@ func (s *formatTestSuite) TestFailAIModeDocumentedKeys() {
 	res := newTestFormatter(Options{AIMode: true}).fail(s.ci, fmt.Errorf("wrapped: %w", errors.New("plain")))
 	s.True(res.IsError)
 	body := s.decodeError(res)
-	for _, k := range []string{"reason", "message", "verb", "resource", "namespace", "context", "server"} {
+	for _, k := range []string{"reason", "message", "context"} {
 		s.Contains(body, k)
 	}
+	for _, k := range []string{"verb", "resource", "namespace", "server"} {
+		s.NotContains(body, k, "empty fields are omitted")
+	}
 	s.Equal("prod", body["context"])
+	full := s.decodeError(newTestFormatter(Options{AIMode: true}).fail(s.ci,
+		&APIError{Reason: "Forbidden", Message: "no", Verb: "list", Resource: "pods", Namespace: "x", Server: "https://s"}))
+	for _, k := range []string{"verb", "resource", "namespace", "server"} {
+		s.Contains(full, k)
+	}
 	s.Contains(body["message"], "plain")
 }
 
@@ -181,10 +189,10 @@ func (s *formatTestSuite) TestRenderTable() {
 		Columns: []TableColumn{{Name: "Name"}, {Name: "Status"}},
 		Rows:    []TableRow{{Cells: []any{"a", "Running"}}, {Cells: []any{"long-name", 3}}},
 	}
-	s.Equal("NAME       STATUS\na          Running\nlong-name  3", renderTable(t))
+	s.Equal("NAME\tSTATUS\na\tRunning\nlong-name\t3", renderTable(t, false))
 	t.Continue = "tok"
-	s.Equal("continue: tok\nNAME       STATUS\na          Running\nlong-name  3", renderTable(t))
+	s.Equal("continue: tok\nNAME\tSTATUS\na\tRunning\nlong-name\t3", renderTable(t, false))
 	n := int64(2)
 	t.RemainingItem = &n
-	s.True(strings.HasPrefix(renderTable(t), "continue: tok  remaining: 2\n"))
+	s.True(strings.HasPrefix(renderTable(t, false), "continue: tok  remaining: 2\n"))
 }

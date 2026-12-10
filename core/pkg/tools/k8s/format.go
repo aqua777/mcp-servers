@@ -32,11 +32,11 @@ type okEnvelope struct {
 type errorBody struct {
 	Reason    string `json:"reason"`
 	Message   string `json:"message"`
-	Verb      string `json:"verb"`
-	Resource  string `json:"resource"`
-	Namespace string `json:"namespace"`
-	Context   string `json:"context"`
-	Server    string `json:"server"`
+	Verb      string `json:"verb,omitempty"`
+	Resource  string `json:"resource,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Context   string `json:"context,omitempty"`
+	Server    string `json:"server,omitempty"`
 }
 
 // newFormatter returns a formatter using opts.OutputFormat / opts.AIMode as the
@@ -202,22 +202,16 @@ func alignRows(rows [][]string) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderTable renders a Table as aligned columns, preceded by a continuation
-// line when more results exist so truncation cannot hide the token.
-func renderTable(t *Table) string {
-	header := make([]string, len(t.Columns))
-	for i, col := range t.Columns {
-		header[i] = strings.ToUpper(col.Name)
+// renderTable renders a Table as a tab-separated table. Summary mode shows
+// only priority-0 columns (kubectl's default); wide mode shows all. All-"<none>"
+// columns are dropped either way. A continuation line precedes the table when
+// more results exist so truncation cannot hide the token.
+func renderTable(t *Table, wide bool) string {
+	rows, notes := compactTable(t, wide)
+	text := tsvRows(rows)
+	if len(notes) > 0 {
+		text += "\n(" + strings.Join(notes, "; ") + ")"
 	}
-	rows := [][]string{header}
-	for _, row := range t.Rows {
-		cells := make([]string, len(row.Cells))
-		for i, cell := range row.Cells {
-			cells[i] = fmt.Sprint(cell)
-		}
-		rows = append(rows, cells)
-	}
-	text := alignRows(rows)
 	if t.Continue == "" {
 		return text
 	}
@@ -251,7 +245,7 @@ func toEventEntries(events []corev1.Event) []eventEntry {
 	return out
 }
 
-// renderEvents renders events as aligned columns, oldest first.
+// renderEvents renders events as a tab-separated table, oldest first.
 func renderEvents(events []corev1.Event) string {
 	if len(events) == 0 {
 		return "no events found"
@@ -260,15 +254,30 @@ func renderEvents(events []corev1.Event) string {
 	for _, e := range toEventEntries(events) {
 		rows = append(rows, []string{e.Time, e.Type, e.Reason, e.Object, fmt.Sprint(e.Count), e.Message})
 	}
-	return alignRows(rows)
+	return tsvRows(rows)
 }
 
-// renderLogs renders log text, preceded by a marker when older output was dropped.
-func renderLogs(r LogResult) string {
-	if !r.Truncated {
-		return r.Text
+// renderLogs renders one container's log text. A marker precedes it when older
+// output was dropped or when the container restarted (and the previous
+// instance was not requested); empty output is stated, with the window used.
+func renderLogs(r LogResult, previous bool, window string) string {
+	var parts []string
+	if r.Restarts > 0 && !previous {
+		note := fmt.Sprintf("[container restarted %d times", r.Restarts)
+		if r.LastTermination != "" {
+			note += "; last termination: " + r.LastTermination
+		}
+		parts = append(parts, note+"; use previous=true for the earlier instance]")
 	}
-	return fmt.Sprintf("[truncated: %d bytes of older log output omitted]\n%s", r.OmittedBytes, r.Text)
+	if r.Truncated {
+		parts = append(parts, fmt.Sprintf("[truncated: %d bytes of older log output omitted]", r.OmittedBytes))
+	}
+	if r.Text == "" {
+		parts = append(parts, "(no log output "+window+")")
+		return strings.Join(parts, "\n")
+	}
+	parts = append(parts, r.Text)
+	return strings.Join(parts, "\n")
 }
 
 // renderMetrics renders usage for target in millicores and MiB: per container
@@ -319,7 +328,7 @@ func renderChildren(nodes []childNode, depth int) []string {
 
 // renderDescribe joins the object body, events and (when present) children.
 func renderDescribe(object string, events []corev1.Event, children []childNode) string {
-	text := object + "\n\nEvents:\n" + renderEvents(events)
+	text := object + "\n\nEvents:\n" + renderDescribeEvents(events)
 	if len(children) == 0 {
 		return text
 	}

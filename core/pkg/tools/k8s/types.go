@@ -29,7 +29,8 @@ type Options struct {
 	AllowedNamespaces []string
 	// OutputFormat is the default output format: "text" or "json". Empty means "text".
 	OutputFormat string
-	// AIMode forces JSON output by default and structured errors.
+	// AIMode selects structured (JSON) errors. Successful output is compact
+	// text by default in every mode; request JSON per call with format=json.
 	AIMode bool
 	// RequestTimeout bounds each API call. Zero means 30s.
 	RequestTimeout time.Duration
@@ -158,8 +159,9 @@ type Table struct {
 
 // TableColumn names one printer column.
 type TableColumn struct {
-	Name string
-	Type string
+	Name     string
+	Type     string
+	Priority int32 // > 0 columns are hidden unless output=wide, like kubectl
 }
 
 // TableRow holds one object's cells plus the metadata needed to relate objects.
@@ -196,6 +198,8 @@ type LogRequest struct {
 	TailLines int64 // already resolved against DefaultTailLines by the handler
 	Since     *time.Duration
 	SinceTime *time.Time
+	// Timestamps prefixes every line with its RFC 3339 timestamp.
+	Timestamps bool
 }
 
 // LogResult is the bounded log text for one container.
@@ -204,6 +208,11 @@ type LogResult struct {
 	Text         string
 	Truncated    bool
 	OmittedBytes int // bytes dropped from the start (oldest) when Truncated
+	// Restarts and LastTermination describe the container's restart history
+	// (zero/empty when the pod reports none), so a reader of the current logs
+	// learns that an earlier instance died.
+	Restarts        int32  `json:",omitempty"`
+	LastTermination string `json:",omitempty"`
 }
 
 // MetricsRequest selects pod or node usage.

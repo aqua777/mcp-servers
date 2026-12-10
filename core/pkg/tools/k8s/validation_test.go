@@ -32,10 +32,10 @@ func (s *validationTestSuite) TestExplicitValuesKept() {
 	s.Equal(in, got)
 }
 
-func (s *validationTestSuite) TestAIModeForcesJSON() {
+func (s *validationTestSuite) TestAIModeKeepsCompactText() {
 	got, err := normalizeOptions(Options{AIMode: true})
 	s.Require().NoError(err)
-	s.Equal("json", got.OutputFormat)
+	s.Equal("text", got.OutputFormat)
 }
 
 func (s *validationTestSuite) TestInvalidOptionsRejected() {
@@ -135,7 +135,7 @@ func (s *scopeTestSuite) TestValidateGetArgs() {
 		{"pods", GetRequest{LabelSelector: "a===b"}, "", "label selector"},
 		{"pods", GetRequest{FieldSelector: "a"}, "", "field selector"},
 		{"pods", GetRequest{Limit: -1}, "", `"limit"`},
-		{"pods", ok, "wide", `"wide"`},
+		{"pods", ok, "verbose", `"verbose"`},
 	}
 	for _, tc := range cases {
 		err := validateGetArgs(tc.kind, tc.req, tc.output)

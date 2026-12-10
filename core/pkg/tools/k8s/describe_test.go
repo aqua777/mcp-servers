@@ -31,7 +31,7 @@ func (s *describeTestSuite) TestObjectAndOrderedEvents() {
 	text := resultText(res)
 	s.False(res.IsError, text)
 	s.NotContains(text, "managedFields")
-	s.Contains(text, `"name": "web-1"`)
+	s.Contains(text, "Pod default/web-1")
 	s.Less(strings.Index(text, "Pulled"), strings.Index(text, "BackOff"))
 	s.NotContains(text, "Children:")
 	sel := api.queryOf(s.T(), "/api/v1/namespaces/default/events").Get("fieldSelector")

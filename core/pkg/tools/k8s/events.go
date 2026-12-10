@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +64,8 @@ type eventsArgs struct {
 	ObjectKind    string `json:"object_kind"`
 	ObjectName    string `json:"object_name"`
 	WarningsOnly  bool   `json:"warnings_only"`
+	Limit         int    `json:"limit"`
+	GroupBy       string `json:"group_by"`
 	Format        string `json:"format"`
 }
 
@@ -70,7 +73,7 @@ type eventsArgs struct {
 func eventsTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        ToolGetEvents,
-		Description: "Lists cluster events oldest to newest, optionally for one object (object_kind with object_name) or only Warnings",
+		Description: "Lists the newest cluster events (default 100) oldest to newest, optionally for one object (object_kind with object_name) or only Warnings. Without an object, events are grouped by type, reason and message with counts, first and last seen, most frequent first; use group_by=none for the plain timeline.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -80,6 +83,8 @@ func eventsTool() *mcp.Tool {
 				"object_kind":    map[string]any{"type": "string", "description": "Kind of the involved object, e.g. pod; requires object_name"},
 				"object_name":    map[string]any{"type": "string", "description": "Name of the involved object; requires object_kind"},
 				"warnings_only":  map[string]any{"type": "boolean", "description": "Only events of type Warning"},
+				"limit":          map[string]any{"type": "integer", "minimum": 0, "description": "Keep only the newest N events (groups: the N most frequent); default 100, 0 means the default"},
+				"group_by":       map[string]any{"type": "string", "enum": []string{groupByNone, groupByMessage}, "description": "message groups identical events (default without an object); none lists every event (default with an object)"},
 				"format":         formatProperty(),
 			},
 		},
@@ -118,5 +123,31 @@ func (ks *k8sServer) handleGetEvents(ctx context.Context, req *mcp.CallToolReque
 	if ns == "" && !args.AllNamespaces {
 		ns = cur.Namespace
 	}
-	return ks.respond(format, cur, ns, renderEvents(events), toEventEntries(events)), nil
+	limit := args.Limit
+	if limit == 0 {
+		limit = defaultEventLimit
+	}
+	groupBy := args.GroupBy
+	if groupBy == "" {
+		groupBy = groupByMessage
+		if args.ObjectName != "" {
+			groupBy = groupByNone
+		}
+	}
+	if groupBy == groupByMessage {
+		groups := groupEvents(events)
+		omitted := max(len(groups)-limit, 0)
+		groups = groups[:len(groups)-omitted]
+		text := renderEventGroups(groups)
+		if omitted > 0 {
+			text += fmt.Sprintf("\n[%d less frequent groups omitted; raise limit]", omitted)
+		}
+		return ks.respond(format, cur, ns, text, groups), nil
+	}
+	kept, omitted := newestEvents(events, limit)
+	text := renderEvents(kept)
+	if omitted > 0 {
+		text = fmt.Sprintf("[%d older events omitted; raise limit]\n", omitted) + text
+	}
+	return ks.respond(format, cur, ns, text, toEventEntries(kept)), nil
 }

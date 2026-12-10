@@ -106,7 +106,7 @@ func (s *serverTestSuite) TestListContextsText() {
 }
 
 func (s *serverTestSuite) TestListContextsJSON() {
-	cs := s.connect(s.newServer(Options{AIMode: true}))
+	cs := s.connect(s.newServer(Options{OutputFormat: "json"}))
 	res := s.call(cs, ToolListContexts, nil)
 	var got struct {
 		Context string        `json:"context"`

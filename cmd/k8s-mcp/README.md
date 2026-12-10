@@ -10,7 +10,7 @@ A read-only Kubernetes MCP server served over stdio or Streamable HTTP. It lets 
 - **Secrets are never read** - `Secret` objects are refused without contacting the API server; Pod specs return secret references by name only.
 - **Bounded output** - log and non-log output are capped, with an explicit truncation marker.
 - **Two transports** - stdio (spawned by the agent) or Streamable HTTP at `/mcp` (started by you first), with a bearer token and per-session context state.
-- **Dual output formats** - text or JSON; `--ai-mode` defaults to JSON and structured errors.
+- **Compact output** - responses are token-efficient text by default (tab-separated tables, curated Pod/Node summaries, cleaned YAML, grouped events); JSON on request with `format=json`. `--ai-mode` adds structured (JSON) errors.
 
 ## Configuration
 
@@ -21,7 +21,7 @@ A read-only Kubernetes MCP server served over stdio or Streamable HTTP. It lets 
 | `--allowed-contexts` | | `K8S_ALLOWED_CONTEXTS` | Restrict which contexts may be active or switched to; repeatable or comma-separated |
 | `--allowed-namespaces` | | `K8S_ALLOWED_NAMESPACES` | Restrict reads to these namespaces; repeatable or comma-separated. Cluster-scoped kinds (other than namespaces) and `all_namespaces` are refused |
 | `--output` | `-o` | `K8S_OUTPUT_FORMAT` | Default output format: `text` or `json` (default `text`) |
-| `--ai-mode` | `-a` | `K8S_AI_MODE` | JSON output and structured errors by default |
+| `--ai-mode` | `-a` | `K8S_AI_MODE` | Structured (JSON) errors; output stays compact text |
 | `--request-timeout` | | `K8S_REQUEST_TIMEOUT` | Timeout per API call, Go duration, e.g. `30s`, `1m` (default `30s`) |
 | `--default-tail-lines` | | | Log lines returned when `tail_lines` is omitted, positive integer (default `200`) |
 | `--max-log-bytes` | | | Log output cap, positive integer bytes (default `262144`) |
@@ -44,8 +44,8 @@ The four HTTP flags are ignored with a warning on stderr when `--transport stdio
 | `k8s_api_resources` | Discovers resource kinds, short names and scope |
 | `k8s_get_resources` | Lists or gets any resource kind (`output`: `summary` or `full`) |
 | `k8s_describe` | Object plus its events and owned children one level down |
-| `k8s_get_logs` | Container logs (`previous`, `tail_lines`, `since`; no `follow`) |
-| `k8s_get_events` | Events, optionally for one object or warnings only |
+| `k8s_get_logs` | Container logs for a `pod`, a `workload` (`deployment/web`, unhealthy pods first, `max_pods`) or a `label_selector`; `all_containers`, `previous`, `tail_lines`, `since`, `timestamps`, server-side `grep` (`ignore_case`, `invert`); no `follow` |
+| `k8s_get_events` | Events, optionally for one object or warnings only; newest `limit` (default 100); grouped by message with counts and first/last seen unless an object is given or `group_by=none` |
 | `k8s_top` | Pod or node CPU/memory usage from the metrics API |
 | `k8s_rollout_status` | Rollout verdict for a Deployment, StatefulSet or DaemonSet |
 

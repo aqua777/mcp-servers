@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,6 +40,22 @@ func toAPIError(ci ContextInfo, err error, verb, resource, namespace string) err
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		out.Reason = "Timeout"
+	}
+	return out
+}
+
+// toObjectError is toAPIError for a request that names one object. A NotFound
+// whose message does not mention the object is rewritten so it does.
+func toObjectError(ci ContextInfo, err error, verb, resource, namespace, name string) error {
+	out := toAPIError(ci, err, verb, resource, namespace)
+	var apiErr *APIError
+	if name != "" && errors.As(out, &apiErr) && apiErr.Reason == "NotFound" && !strings.Contains(apiErr.Message, name) {
+		fixed := *apiErr
+		fixed.Message = fmt.Sprintf("%s %q not found", resource, name)
+		if namespace != "" {
+			fixed.Message += fmt.Sprintf(" in namespace %q", namespace)
+		}
+		return &fixed
 	}
 	return out
 }
@@ -127,7 +144,7 @@ func (c *kubeCluster) Table(ctx context.Context, req GetRequest) (*Table, error)
 	}
 	raw, err := r.Do(ctx).Raw()
 	if err != nil {
-		return nil, toAPIError(cs.info, err, getVerb(req), req.Resource.Name, ns)
+		return nil, toObjectError(cs.info, err, getVerb(req), req.Resource.Name, ns, req.Name)
 	}
 	var mt metav1.Table
 	if err := json.Unmarshal(raw, &mt); err != nil {
@@ -173,7 +190,7 @@ func tableParams(req GetRequest) map[string]string {
 func convertTable(mt *metav1.Table) *Table {
 	t := &Table{Continue: mt.Continue, RemainingItem: mt.RemainingItemCount}
 	for _, col := range mt.ColumnDefinitions {
-		t.Columns = append(t.Columns, TableColumn{Name: col.Name, Type: col.Type})
+		t.Columns = append(t.Columns, TableColumn{Name: col.Name, Type: col.Type, Priority: col.Priority})
 	}
 	for _, row := range mt.Rows {
 		t.Rows = append(t.Rows, convertRow(row))
@@ -231,7 +248,7 @@ func (c *kubeCluster) Object(ctx context.Context, req GetRequest) (*unstructured
 		obj, err = ri.Get(ctx, req.Name, metav1.GetOptions{})
 	}
 	if err != nil {
-		return nil, toAPIError(cs.info, err, "get", req.Resource.Name, ns)
+		return nil, toObjectError(cs.info, err, "get", req.Resource.Name, ns, req.Name)
 	}
 	return cleanObject(obj), nil
 }
@@ -343,11 +360,7 @@ func (ks *k8sServer) fetch(ctx context.Context, req GetRequest, output string) (
 		if token := list.GetContinue(); token != "" {
 			data["continue"] = token
 		}
-		body, err := json.MarshalIndent(data, "", "  ")
-		if err != nil {
-			return "", nil, fmt.Errorf("encoding objects: %w", err)
-		}
-		text := string(body)
+		text := toYAML(data)
 		if token := list.GetContinue(); token != "" {
 			text = "continue: " + token + "\n" + text
 		}
@@ -358,15 +371,11 @@ func (ks *k8sServer) fetch(ctx context.Context, req GetRequest, output string) (
 		if err != nil {
 			return "", nil, err
 		}
-		body, err := json.MarshalIndent(obj.Object, "", "  ")
-		if err != nil {
-			return "", nil, fmt.Errorf("encoding object: %w", err)
-		}
-		return string(body), obj.Object, nil
+		return toYAML(obj.Object), obj.Object, nil
 	}
 	table, err := ks.cluster.Table(ctx, req)
 	if err != nil {
 		return "", nil, err
 	}
-	return renderTable(table), table, nil
+	return renderTable(table, output == outputWide), table, nil
 }

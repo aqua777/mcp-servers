@@ -397,7 +397,7 @@ func (s *MainTestSuite) TestDocsLinksResolveAndStatus() {
 	root := filepath.Join("..", "..")
 	capabilities, err := os.ReadFile(filepath.Join(root, "docs", "CAPABILITIES.md"))
 	s.Require().NoError(err)
-	s.Contains(string(capabilities), "| Kubernetes | `cmd/k8s-mcp` | stdio, Streamable HTTP | Implemented (stdio, Streamable HTTP) |")
+	s.Contains(string(capabilities), "| Kubernetes | `cmd/k8s-mcp` | stdio, Streamable HTTP | Implemented (stdio, Streamable HTTP; sanitized operation log on stdout in HTTP mode) |")
 	s.NotContains(string(capabilities), "HTTP transport deferred")
 
 	design, err := os.ReadFile(filepath.Join(root, "docs", "architecture", "k8s-mcp.md"))

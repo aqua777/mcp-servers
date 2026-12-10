@@ -28,7 +28,7 @@ func (s *eventsTestSuite) TestNoFiltersSortsByLastTimestamp() {
 			eventDoc("First", "Normal", "m1", "web-1", "2026-01-01T10:01:00Z", ""),
 			eventDoc("Second", "Warning", "m2", "web-1", "2026-01-01T10:05:00Z", "")),
 	})
-	text := resultText(callTool(s.T(), cs, ToolGetEvents, nil))
+	text := resultText(callTool(s.T(), cs, ToolGetEvents, map[string]any{"group_by": "none"}))
 	s.Less(strings.Index(text, "First"), strings.Index(text, "Second"))
 	s.Less(strings.Index(text, "Second"), strings.Index(text, "Third"))
 	s.Empty(api.queryOf(s.T(), eventsPath).Get("fieldSelector"))
@@ -86,7 +86,7 @@ func (s *eventsTestSuite) TestEventTimeOnlyEventsSortCorrectly() {
 			eventDoc("Later", "Normal", "m", "web-1", "2026-01-01T10:00:00Z", ""),
 			eventDoc("Earlier", "Normal", "m", "web-1", "", "2026-01-01T09:00:00.000000Z")),
 	})
-	text := resultText(callTool(s.T(), cs, ToolGetEvents, nil))
+	text := resultText(callTool(s.T(), cs, ToolGetEvents, map[string]any{"group_by": "none"}))
 	s.Less(strings.Index(text, "Earlier"), strings.Index(text, "Later"))
 	s.Contains(text, "2026-01-01T09:00:00Z")
 }
@@ -116,7 +116,7 @@ func (s *eventsTestSuite) TestJSONFormatAndCount() {
 	doc := eventDoc("BackOff", "Warning", "restarting", "web-1", "2026-01-01T10:05:00Z", "")
 	doc["count"] = 7
 	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{eventsPath: eventListBody(s.T(), doc)})
-	res := callTool(s.T(), cs, ToolGetEvents, map[string]any{"format": "json"})
+	res := callTool(s.T(), cs, ToolGetEvents, map[string]any{"format": "json", "group_by": "none"})
 	var env struct {
 		Data []eventEntry `json:"data"`
 	}

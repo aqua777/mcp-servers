@@ -242,8 +242,27 @@ func (c *kubeCluster) ResolveKind(ctx context.Context, kind string) (APIResource
 
 // apiResourcesArgs are the k8s_api_resources tool arguments.
 type apiResourcesArgs struct {
-	APIGroup   string `json:"api_group"`
-	Namespaced *bool  `json:"namespaced"`
+	APIGroup     string `json:"api_group"`
+	Namespaced   *bool  `json:"namespaced"`
+	NameContains string `json:"name_contains"`
+	Format       string `json:"format"`
+}
+
+// filterByName keeps resources whose plural name, kind or a short name contains
+// sub (case-insensitive). An empty sub keeps everything.
+func filterByName(resources []APIResource, sub string) []APIResource {
+	if sub == "" {
+		return resources
+	}
+	sub = strings.ToLower(sub)
+	var out []APIResource
+	for _, r := range resources {
+		if strings.Contains(strings.ToLower(r.Name), sub) || strings.Contains(strings.ToLower(r.Kind), sub) ||
+			slices.ContainsFunc(r.ShortNames, func(s string) bool { return strings.Contains(strings.ToLower(s), sub) }) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // apiResourcesData is the JSON payload of k8s_api_resources.
@@ -258,7 +277,12 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	if err := decodeArgs(req.Params.Arguments, &args); err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
+	format, err := ks.fmt.resolveFormat(args.Format)
+	if err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
 	resources, err := ks.cluster.APIResources(ctx, APIResourceFilter{Group: args.APIGroup, Namespaced: args.Namespaced})
+	resources = filterByName(resources, args.NameContains)
 	data := apiResourcesData{Resources: resources}
 	if errors.Is(err, ErrPartialDiscovery) {
 		data.Warning = err.Error()
@@ -269,19 +293,19 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	if data.Warning != "" {
 		text += "\nwarning: " + data.Warning
 	}
-	res, err := ks.fmt.ok(ks.fmt.format, cur, "", text, data)
+	res, err := ks.fmt.ok(format, cur, "", text, data)
 	if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
 	return res, nil
 }
 
-// renderAPIResources renders resources as an aligned table.
+// renderAPIResources renders resources as a tab-separated table.
 func renderAPIResources(resources []APIResource) string {
 	rows := [][]string{{"NAME", "SHORTNAMES", "APIVERSION", "NAMESPACED", "KIND"}}
 	for _, r := range resources {
 		gv := schema.GroupVersion{Group: r.Group, Version: r.Version}.String()
 		rows = append(rows, []string{r.Name, strings.Join(r.ShortNames, ","), gv, fmt.Sprint(r.Namespaced), r.Kind})
 	}
-	return alignRows(rows)
+	return tsvRows(rows)
 }

@@ -2,11 +2,11 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -64,7 +64,7 @@ func truncateLogTail(text string, limit int) (kept string, omittedBytes int) {
 
 // logOptions builds the pod log query for req.
 func logOptions(container string, req LogRequest) *corev1.PodLogOptions {
-	opts := &corev1.PodLogOptions{Container: container, Previous: req.Previous}
+	opts := &corev1.PodLogOptions{Container: container, Previous: req.Previous, Timestamps: req.Timestamps}
 	if req.TailLines > 0 {
 		opts.TailLines = &req.TailLines
 	}
@@ -88,7 +88,7 @@ func (c *kubeCluster) Logs(ctx context.Context, req LogRequest) (LogResult, erro
 	cs := c.current()
 	pod, err := cs.typed.CoreV1().Pods(ns).Get(ctx, req.Pod, metav1.GetOptions{})
 	if err != nil {
-		return LogResult{}, toAPIError(cs.info, err, "get", "pods", ns)
+		return LogResult{}, toObjectError(cs.info, err, "get", "pods", ns, req.Pod)
 	}
 	container, err := selectContainer(pod, req.Container)
 	if err != nil {
@@ -96,7 +96,7 @@ func (c *kubeCluster) Logs(ctx context.Context, req LogRequest) (LogResult, erro
 	}
 	stream, err := cs.typed.CoreV1().Pods(ns).GetLogs(req.Pod, logOptions(container, req)).Stream(ctx)
 	if err != nil {
-		return LogResult{}, toAPIError(cs.info, err, "get", "pods/log", ns)
+		return LogResult{}, previousLogError(toAPIError(cs.info, err, "get", "pods/log", ns), container, req)
 	}
 	defer stream.Close()
 	body, err := io.ReadAll(stream)
@@ -104,85 +104,35 @@ func (c *kubeCluster) Logs(ctx context.Context, req LogRequest) (LogResult, erro
 		return LogResult{}, toAPIError(cs.info, err, "get", "pods/log", ns)
 	}
 	text, omitted := truncateLogTail(string(body), c.opts.MaxLogBytes)
-	return LogResult{Container: container, Text: text, Truncated: omitted > 0, OmittedBytes: omitted}, nil
+	res := LogResult{Container: container, Text: text, Truncated: omitted > 0, OmittedBytes: omitted}
+	res.Restarts, res.LastTermination = restartHistory(pod, container)
+	return res, nil
 }
 
-// logsArgs are the k8s_get_logs tool arguments.
-type logsArgs struct {
-	Pod       string `json:"pod"`
-	Namespace string `json:"namespace"`
-	Container string `json:"container"`
-	Previous  bool   `json:"previous"`
-	TailLines int64  `json:"tail_lines"`
-	Since     string `json:"since"`
-	Format    string `json:"format"`
-}
-
-// request builds the LogRequest, resolving TailLines 0 to defaultTail.
-func (a logsArgs) request(defaultTail int64) (LogRequest, error) {
-	req := LogRequest{Namespace: a.Namespace, Pod: a.Pod, Container: a.Container, Previous: a.Previous, TailLines: a.TailLines}
-	if req.TailLines == 0 {
-		req.TailLines = defaultTail
+// previousLogError turns the API's terse "previous terminated container ... not
+// found" into a message that says what it means. Other errors pass through.
+func previousLogError(err error, container string, req LogRequest) error {
+	var apiErr *APIError
+	if !req.Previous || !errors.As(err, &apiErr) || !strings.Contains(apiErr.Message, "previous terminated container") {
+		return err
 	}
-	if a.Since != "" {
-		var err error
-		if req.Since, req.SinceTime, err = parseSince(a.Since); err != nil {
-			return LogRequest{}, err
+	fixed := *apiErr
+	fixed.Message = fmt.Sprintf("no previous instance of container %q in pod %q: it has not restarted (previous terminated container not found); read the current logs without previous=true", container, req.Pod)
+	return &fixed
+}
+
+// restartHistory reports a container's restart count and last termination.
+func restartHistory(pod *corev1.Pod, container string) (restarts int32, last string) {
+	for _, group := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses} {
+		for _, cs := range group {
+			if cs.Name != container {
+				continue
+			}
+			if t := cs.LastTerminationState.Terminated; t != nil {
+				last = fmt.Sprintf("%s exit=%d at %s", t.Reason, t.ExitCode, ts(t.FinishedAt.Time))
+			}
+			return cs.RestartCount, last
 		}
 	}
-	return req, nil
-}
-
-// logsTool describes k8s_get_logs.
-func logsTool() *mcp.Tool {
-	return &mcp.Tool{
-		Name:        ToolGetLogs,
-		Description: "Reads the newest log lines of a pod container (never follows). Use previous=true for the last crashed instance.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"pod":        map[string]any{"type": "string", "description": "Pod name"},
-				"namespace":  map[string]any{"type": "string", "description": "Namespace; defaults to the context namespace"},
-				"container":  map[string]any{"type": "string", "description": "Container name; required when the pod has several (init and ephemeral included)"},
-				"previous":   map[string]any{"type": "boolean", "description": "Logs of the previous container instance"},
-				"tail_lines": map[string]any{"type": "integer", "minimum": 0, "description": "Number of newest lines; 0 or omitted uses the server default"},
-				"since":      map[string]any{"type": "string", "description": "Only logs newer than a duration (90s, 5m) or an RFC 3339 timestamp"},
-				"format":     formatProperty(),
-			},
-			"required": []string{"pod"},
-		},
-	}
-}
-
-func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	cur := ks.cluster.Current()
-	var args logsArgs
-	if err := decodeArgs(req.Params.Arguments, &args); err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	if err := validateLogsArgs(args); err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	format, err := ks.fmt.resolveFormat(args.Format)
-	if err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	lreq, err := args.request(ks.defaultTailLines)
-	if err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	result, err := ks.cluster.Logs(ctx, lreq)
-	if err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	ns := args.Namespace
-	if ns == "" {
-		ns = cur.Namespace
-	}
-	res, err := ks.fmt.okLimit(format, cur, ns, renderLogs(result), result, noLimit)
-	if err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	return res, nil
+	return 0, ""
 }

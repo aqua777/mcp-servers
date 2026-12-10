@@ -65,7 +65,7 @@ func concatArgs(parts ...[]loggedArg) []loggedArg {
 var loggedArgs = map[string][]loggedArg{
 	ToolUseContext: {{arg: "name", attr: "target_context", kind: argString}},
 	ToolAPIResources: concatArgs(
-		sameName(argString, "api_group"),
+		sameName(argString, "api_group", "name_contains"),
 		sameName(argBool, "namespaced")),
 	ToolGetResources: concatArgs(
 		sameName(argString, "kind", "name", "namespace"),
@@ -73,17 +73,19 @@ var loggedArgs = map[string][]loggedArg{
 		sameName(argSelector, "label_selector", "field_selector"),
 		sameName(argInt, "limit"),
 		sameName(argString, "output")),
-	ToolDescribe: sameName(argString, "kind", "name", "namespace"),
+	ToolDescribe: sameName(argString, "kind", "name", "namespace", "output"),
 	ToolGetLogs: concatArgs(
-		sameName(argString, "pod", "namespace", "container"),
-		sameName(argBool, "previous"),
-		sameName(argInt, "tail_lines"),
+		sameName(argString, "pod", "workload", "namespace", "container"),
+		sameName(argSelector, "label_selector"),
+		sameName(argBool, "all_containers", "previous", "timestamps"),
+		sameName(argInt, "tail_lines", "max_pods"),
 		sameName(argString, "since")),
 	ToolGetEvents: concatArgs(
 		sameName(argString, "namespace"),
 		sameName(argBool, "all_namespaces"),
-		sameName(argString, "object_kind", "object_name"),
-		sameName(argBool, "warnings_only")),
+		sameName(argString, "object_kind", "object_name", "group_by"),
+		sameName(argBool, "warnings_only"),
+		sameName(argInt, "limit")),
 	ToolTop: concatArgs(
 		sameName(argString, "target", "namespace"),
 		sameName(argBool, "all_namespaces"),

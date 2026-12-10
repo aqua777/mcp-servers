@@ -2,8 +2,6 @@ package k8s
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,6 +26,7 @@ type describeArgs struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
+	Output    string `json:"output"`
 	Format    string `json:"format"`
 }
 
@@ -117,7 +116,7 @@ func (ks *k8sServer) describeChildren(ctx context.Context, obj *unstructured.Uns
 func describeTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        ToolDescribe,
-		Description: "Describes one object: its cleaned spec and status, its events oldest to newest, and the objects it owns one level down. Secrets are never read.",
+		Description: "Describes one object: a curated summary (Pods and Nodes) or cleaned YAML (other kinds), its events oldest to newest, and the objects it owns one level down. Use output=full for the complete object. Secrets are never read.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -125,6 +124,7 @@ func describeTool() *mcp.Tool {
 				"kind":      map[string]any{"type": "string", "description": "Resource kind, e.g. pods, deployments.apps"},
 				"name":      map[string]any{"type": "string", "description": "Object name"},
 				"namespace": map[string]any{"type": "string", "description": "Namespace; defaults to the context namespace"},
+				"output":    map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (default) or full (complete object as YAML)"},
 				"format":    formatProperty(),
 			},
 			"required": []string{"kind", "name"},
@@ -139,6 +139,9 @@ func (ks *k8sServer) handleDescribe(ctx context.Context, req *mcp.CallToolReques
 		return ks.fmt.fail(cur, err), nil
 	}
 	if err := validateObjectArgs(args.Kind, args.Name, args.Namespace); err != nil {
+		return ks.fmt.fail(cur, err), nil
+	}
+	if err := validateDescribeOutput(args.Output); err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
 	format, err := ks.fmt.resolveFormat(args.Format)
@@ -161,10 +164,12 @@ func (ks *k8sServer) handleDescribe(ctx context.Context, req *mcp.CallToolReques
 	if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
-	body, err := json.MarshalIndent(obj.Object, "", "  ")
-	if err != nil {
-		return ks.fmt.fail(cur, fmt.Errorf("encoding object: %w", err)), nil
+	object, body := obj.Object, ""
+	if args.Output == outputFull {
+		body = toYAML(obj.Object)
+	} else {
+		object, body = cleanForSummary(obj.Object), summarizeObject(obj.Object)
 	}
-	data := describeData{Object: obj.Object, Events: toEventEntries(events), Children: children}
-	return ks.respond(format, cur, ns, renderDescribe(string(body), events, children), data), nil
+	data := describeData{Object: object, Events: toEventEntries(events), Children: children}
+	return ks.respond(format, cur, ns, renderDescribe(body, events, children), data), nil
 }

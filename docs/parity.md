@@ -409,7 +409,7 @@ There is no reference Kubernetes server in the upstream MCP repository; this ser
 
 #### Tools
 - `k8s_list_contexts`, `k8s_use_context`, `k8s_api_resources`, `k8s_get_resources`, `k8s_describe`, `k8s_get_logs`, `k8s_get_events`, `k8s_top`, `k8s_rollout_status`.
-- Output is text or JSON (`--output`, per-call `format`); `--ai-mode` defaults to JSON and structured errors.
+- Output is compact text by default or JSON (`--output`, per-call `format`); `--ai-mode` only adds structured errors. Text is tab-separated tables (kubectl `summary`/`wide`/`full` levels via `output`), curated Pod and Node summaries and cleaned YAML in `k8s_describe`, and grouped, limited events (see `docs/k8s-mcp-usability-review.md` section 3.7).
 
 #### Safety
 - Read-only: no write tools, and a client-go `RoundTripper` rejects every non-`GET` request (typed, dynamic and discovery clients share it).
@@ -425,10 +425,11 @@ There is no reference Kubernetes server in the upstream MCP repository; this ser
 ### 🔄 Known Differences (vs `kubectl`)
 
 - **`k8s_describe`** returns the cleaned object, its events (filtered by `involvedObject`, oldest first) and owned children one level down; the text layout is not `kubectl describe` output.
-- **`k8s_get_logs`** has no `follow`; output over `--max-log-bytes` keeps the newest bytes, aligned to a line, with a marker. `tail_lines=0` means "use the default".
+- **`k8s_get_logs`** has no `follow`; output over `--max-log-bytes` keeps the newest bytes, aligned to a line, with a marker. `tail_lines=0` means "use the default". Beyond `kubectl logs`: `workload`/`label_selector` read several pods (unhealthy first, `max_pods`, default 5, max 20), `all_containers` labels one section per container (default 50 lines each, per-section byte budget), `grep`/`invert`/`ignore_case` filter server-side over the newest 5000 lines, restart history is shown when the container restarted, `previous=true` without a restart gets an explanatory error, and empty output says which window was empty.
 - **`k8s_top`** reads `metrics.k8s.io/v1beta1` through the guarded REST client with local structs (`k8s.io/metrics` is not vendored); a missing metrics-server (404/503) yields an explicit error and is not retried.
 - **`k8s_rollout_status`** returns a verdict instead of blocking like `kubectl rollout status`; a paused Deployment reports `stalled` with reason `Paused`.
-- **`k8s_get_resources`** uses server-side Tables for `summary` output and gains `ObjectList` cleaning for `output=full` on lists.
+- **`k8s_get_resources`** uses server-side Tables: `summary` shows the priority-0 columns kubectl prints, `wide` adds the rest (all-`<none>` columns are dropped, node domain suffixes stripped); `output=full` returns cleaned objects as YAML, lists included.
+- **`k8s_get_events`** has no kubectl equivalent for `limit` (newest N, default 100) and `group_by=message` (default without an object).
 - **Pod `env[].value`** literals are returned unredacted.
 
 ### ⚠️ Limitations

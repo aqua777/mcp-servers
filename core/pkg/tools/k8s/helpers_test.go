@@ -305,6 +305,7 @@ func diagnosticRoutes(t *testing.T, extra map[string]stubResponse) map[string]st
 		apiResourceDoc("pods/log", "Pod", true),
 		apiResourceDoc("secrets", "Secret", true),
 		apiResourceDoc("configmaps", "ConfigMap", true, "cm"),
+		apiResourceDoc("services", "Service", true, "svc"),
 		apiResourceDoc("events", "Event", true, "ev"),
 		apiResourceDoc("namespaces", "Namespace", false, "ns"),
 		apiResourceDoc("nodes", "Node", false, "no"),

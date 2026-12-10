@@ -24,7 +24,13 @@ const (
 	selectorField         = "field"
 
 	outputSummary = "summary"
+	outputWide    = "wide"
 	outputFull    = "full"
+
+	groupByNone    = "none"
+	groupByMessage = "message"
+
+	defaultEventLimit = 100
 
 	allowedContextsField   = "AllowedContexts"
 	allowedNamespacesField = "AllowedNamespaces"
@@ -35,12 +41,9 @@ func isValidFormat(v string) bool {
 	return v == formatText || v == formatJSON
 }
 
-// defaultFormat resolves the server-wide default format: AIMode forces JSON,
-// otherwise OutputFormat, otherwise text.
+// defaultFormat resolves the server-wide default format: OutputFormat, else
+// compact text (the most token-efficient form, also in AIMode).
 func defaultFormat(opts Options) string {
-	if opts.AIMode {
-		return formatJSON
-	}
 	if opts.OutputFormat == "" {
 		return formatText
 	}
@@ -207,6 +210,14 @@ func validateGetArgs(kind string, req GetRequest, output string) error {
 	if req.Limit < 0 {
 		return fmt.Errorf("argument %q must not be negative, got %d", "limit", req.Limit)
 	}
+	if output != "" && output != outputSummary && output != outputWide && output != outputFull {
+		return fmt.Errorf("invalid output %q: must be %q, %q or %q", output, outputSummary, outputWide, outputFull)
+	}
+	return nil
+}
+
+// validateDescribeOutput checks the output argument of k8s_describe.
+func validateDescribeOutput(output string) error {
 	if output != "" && output != outputSummary && output != outputFull {
 		return fmt.Errorf("invalid output %q: must be %q or %q", output, outputSummary, outputFull)
 	}
@@ -247,10 +258,32 @@ func validateObjectArgs(kind, name, namespace string) error {
 	return validateOptionalName("namespace", namespace)
 }
 
-// validateLogsArgs applies the argument rules of k8s_get_logs.
+// validateLogsArgs applies the argument rules of k8s_get_logs: exactly one of
+// pod, workload and label_selector selects the targets.
 func validateLogsArgs(a logsArgs) error {
-	if err := validateName("pod", a.Pod); err != nil {
-		return err
+	selected := 0
+	for _, v := range []string{a.Pod, a.Workload, a.LabelSelector} {
+		if v != "" {
+			selected++
+		}
+	}
+	if selected != 1 {
+		return errors.New("exactly one of \"pod\", \"workload\" and \"label_selector\" is required")
+	}
+	if a.Pod != "" {
+		if err := validateName("pod", a.Pod); err != nil {
+			return err
+		}
+	}
+	if a.Workload != "" {
+		if kind, name, ok := strings.Cut(a.Workload, "/"); !ok || kind == "" || validateName("workload", name) != nil {
+			return fmt.Errorf("invalid workload %q: use kind/name, e.g. deployment/web", a.Workload)
+		}
+	}
+	if a.LabelSelector != "" {
+		if err := validateSelector(selectorLabel, a.LabelSelector); err != nil {
+			return err
+		}
 	}
 	if err := validateOptionalName("namespace", a.Namespace); err != nil {
 		return err
@@ -258,8 +291,19 @@ func validateLogsArgs(a logsArgs) error {
 	if err := validateOptionalName("container", a.Container); err != nil {
 		return err
 	}
+	if a.AllContainers && a.Container != "" {
+		return errors.New("arguments \"all_containers\" and \"container\" are mutually exclusive")
+	}
 	if a.TailLines < 0 {
 		return fmt.Errorf("argument %q must not be negative, got %d", "tail_lines", a.TailLines)
+	}
+	if a.MaxPods < 0 || a.MaxPods > maxLogPods {
+		return fmt.Errorf("argument %q must be between 0 and %d, got %d", "max_pods", maxLogPods, a.MaxPods)
+	}
+	if a.Grep != "" {
+		if _, err := compileGrep(a.Grep, a.IgnoreCase); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -271,6 +315,12 @@ func validateEventsArgs(a eventsArgs) error {
 	}
 	if (a.ObjectKind == "") != (a.ObjectName == "") {
 		return errors.New("arguments \"object_kind\" and \"object_name\" must be given together")
+	}
+	if a.Limit < 0 {
+		return fmt.Errorf("argument %q must not be negative, got %d", "limit", a.Limit)
+	}
+	if a.GroupBy != "" && a.GroupBy != groupByNone && a.GroupBy != groupByMessage {
+		return fmt.Errorf("invalid group_by %q: must be %q or %q", a.GroupBy, groupByNone, groupByMessage)
 	}
 	return validateOptionalName("object_name", a.ObjectName)
 }

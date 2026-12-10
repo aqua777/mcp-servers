@@ -33,6 +33,7 @@ type k8sServer struct {
 	cluster          Cluster
 	fmt              *formatter
 	defaultTailLines int64
+	maxLogBytes      int
 }
 
 // parseOptions converts the factory's opts argument into normalized Options.
@@ -76,7 +77,7 @@ func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
 // newServerWith registers the tools on a new MCP server over the given cluster.
 // opts must have passed through normalizeOptions.
 func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
-	ks := &k8sServer{cluster: cluster, fmt: f, defaultTailLines: opts.DefaultTailLines}
+	ks := &k8sServer{cluster: cluster, fmt: f, defaultTailLines: opts.DefaultTailLines, maxLogBytes: opts.MaxLogBytes}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-k8s", Version: "1.0.0"}, &mcp.ServerOptions{})
 	if opts.OperationLogger != nil {
 		server.AddReceivingMiddleware(operationLog(opts.OperationLogger, cluster))
@@ -110,8 +111,10 @@ func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"api_group":  map[string]any{"type": "string", "description": "Only kinds in this API group; use \"core\" for the core group"},
-				"namespaced": map[string]any{"type": "boolean", "description": "true for namespaced kinds only, false for cluster-scoped only"},
+				"api_group":     map[string]any{"type": "string", "description": "Only kinds in this API group; use \"core\" for the core group"},
+				"namespaced":    map[string]any{"type": "boolean", "description": "true for namespaced kinds only, false for cluster-scoped only"},
+				"name_contains": map[string]any{"type": "string", "description": "Only kinds whose plural name, kind or short name contains this text (case-insensitive)"},
+				"format":        formatProperty(),
 			},
 		},
 	}, ks.handleAPIResources)
@@ -131,7 +134,7 @@ func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 				"field_selector": map[string]any{"type": "string", "description": "Field selector, e.g. status.phase=Running"},
 				"limit":          map[string]any{"type": "integer", "minimum": 0, "description": "Maximum number of items; 0 means no limit"},
 				"continue":       map[string]any{"type": "string", "description": "Continue token from a previous limited call"},
-				"output":         map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (table, default) or full (cleaned objects; works for a single object or a list)"},
+				"output":         map[string]any{"type": "string", "enum": []string{outputSummary, outputWide, outputFull}, "description": "summary (default: the columns kubectl get prints), wide (adds node, IP, image and similar columns) or full (cleaned objects as YAML; works for a single object or a list)"},
 				"format":         map[string]any{"type": "string", "enum": []string{formatText, formatJSON}, "description": "Response format"},
 			},
 			"required": []string{"kind"},

@@ -355,8 +355,8 @@ func (s *resourcesTestSuite) TestHandlerAPIResourcesPartialWarns() {
 }
 
 func (s *resourcesTestSuite) TestHandlerAPIResourcesJSON() {
-	cs, _ := s.serve(Options{AIMode: true}, nil)
-	res := callTool(s.T(), cs, ToolAPIResources, map[string]any{"api_group": "core"})
+	cs, _ := s.serve(Options{}, nil)
+	res := callTool(s.T(), cs, ToolAPIResources, map[string]any{"api_group": "core", "format": "json"})
 	var got struct {
 		Data apiResourcesData `json:"data"`
 	}
@@ -375,7 +375,7 @@ func (s *resourcesTestSuite) TestHandlerGetResourcesSummary() {
 	s.Contains(txt, "context: a  cluster: cl-a  namespace: default")
 	s.Contains(txt, "continue: next  remaining: 7")
 	s.Contains(txt, "NAME")
-	s.Contains(txt, "web-1  Running")
+	s.Contains(txt, "web-1\tRunning")
 	q, err := url.ParseQuery(s.lastRequest(api).Query)
 	s.Require().NoError(err)
 	s.Equal("c0", q.Get("continue"))
@@ -519,7 +519,7 @@ func (s *resourcesTestSuite) TestHandlerTruncatesBetweenRows() {
 	txt := resultText(res)
 	s.Contains(txt, "[truncated:")
 	s.Contains(txt, "records")
-	s.Contains(txt, "pod-aa  Running\n")
+	s.Contains(txt, "pod-aa\tRunning\n")
 }
 
 func (s *resourcesTestSuite) TestHandlerValidation() {
@@ -535,7 +535,7 @@ func (s *resourcesTestSuite) TestHandlerValidation() {
 		{"bad label selector", map[string]any{"kind": "pods", "label_selector": "a===b"}, "label selector"},
 		{"bad field selector", map[string]any{"kind": "pods", "field_selector": "a"}, "field selector"},
 		{"negative limit", map[string]any{"kind": "pods", "limit": -1}, `"limit"`},
-		{"bad output", map[string]any{"kind": "pods", "output": "wide"}, `"wide"`},
+		{"bad output", map[string]any{"kind": "pods", "output": "verbose"}, `"verbose"`},
 		{"bad format", map[string]any{"kind": "pods", "format": "yaml"}, `"yaml"`},
 		{"namespace and all", map[string]any{"kind": "pods", "namespace": "a", "all_namespaces": true}, "mutually exclusive"},
 		{"unknown kind", map[string]any{"kind": "gadgets"}, "k8s_api_resources"},

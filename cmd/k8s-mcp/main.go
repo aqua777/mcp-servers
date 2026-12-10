@@ -183,7 +183,7 @@ func newApp(run func([]string) error) *krait.Command {
 		WithStringSlice(keyAllowedContexts, "Restrict context switching to these contexts (repeatable, comma-separated)", "allowed-contexts", "K8S_ALLOWED_CONTEXTS").
 		WithStringSlice(keyAllowedNamespaces, "Restrict reads to these namespaces (repeatable, comma-separated)", "allowed-namespaces", "K8S_ALLOWED_NAMESPACES").
 		WithStringP(keyOutput, "Default output format: text or json", "output", "o", "K8S_OUTPUT_FORMAT", "text").
-		WithBoolP(keyAIMode, "Enable AI-first mode (JSON output, structured errors)", "ai-mode", "a", "K8S_AI_MODE", false).
+		WithBoolP(keyAIMode, "Enable AI-first mode (structured JSON errors; output is compact text in every mode)", "ai-mode", "a", "K8S_AI_MODE", false).
 		WithString(keyRequestTimeout, "Timeout per API call, Go duration such as 30s or 1m (default 30s)", "request-timeout", "K8S_REQUEST_TIMEOUT").
 		WithString(keyDefaultTailLines, "Log lines returned when tail_lines is omitted, positive integer (default 200)", "default-tail-lines", "").
 		WithString(keyMaxLogBytes, "Log output cap, positive integer bytes (default 262144)", "max-log-bytes", "").
