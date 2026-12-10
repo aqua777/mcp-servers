@@ -1,12 +1,14 @@
 package k8s
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,13 +108,23 @@ type topArgs struct {
 	AllNamespaces bool   `json:"all_namespaces"`
 	LabelSelector string `json:"label_selector"`
 	Format        string `json:"format"`
+	SortBy        string `json:"sort_by"`
+	Limit         int    `json:"limit"`
+	Containers    bool   `json:"containers"`
+}
+
+// topData is the JSON payload of k8s_top: the rows shown and the row count before limiting.
+type topData struct {
+	Total int        `json:"total"`
+	Rows  []usageRow `json:"rows"`
+	Note  string     `json:"note,omitempty"`
 }
 
 // topTool describes k8s_top.
 func topTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        ToolTop,
-		Description: "Shows current CPU and memory usage of pods (per container) or nodes from metrics-server",
+		Description: "Shows current CPU and memory usage of pods or nodes from metrics-server as a tab-separated table. Pods are one row each (percent of requests and of memory limit); nodes show percent of allocatable. Sorted by cpu descending and limited to 25 rows by default. Percentages cost one extra pods or nodes list; if it fails, usage is still returned with '-' percentages and a note",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -122,6 +134,9 @@ func topTool() *mcp.Tool {
 				"all_namespaces": map[string]any{"type": "boolean", "description": "Pods across all namespaces"},
 				"label_selector": map[string]any{"type": "string", "description": "Label selector, e.g. app=web"},
 				"format":         formatProperty(),
+				"sort_by":        map[string]any{"type": "string", "enum": []string{sortByCPU, sortByMemory, sortByName}, "description": "Row order: cpu or memory descending, name ascending; default cpu"},
+				"limit":          map[string]any{"type": "integer", "minimum": noTopLimit, "description": "Rows returned; default 25, -1 returns all; a footer states how many were cut"},
+				"containers":     map[string]any{"type": "boolean", "description": "Pods only: one row per container (pod/container) instead of one row per pod"},
 			},
 			"required": []string{"target"},
 		},
@@ -154,5 +169,32 @@ func (ks *k8sServer) handleTop(ctx context.Context, req *mcp.CallToolRequest) (*
 			ns = cur.Namespace
 		}
 	}
-	return ks.respond(format, cur, ns, renderMetrics(args.Target, result), result), nil
+	rows, note := ks.topRows(ctx, args, result)
+	sortBy := cmp.Or(args.SortBy, sortByCPU)
+	sortUsageRows(rows, sortBy)
+	shown := limitRows(rows, args.Limit)
+	text := renderUsageRows(shown, args.Target, args.AllNamespaces, len(rows), sortBy)
+	if note != "" {
+		text += "\n" + note
+	}
+	return ks.respond(format, cur, ns, text, topData{Total: len(rows), Rows: shown, Note: note}), nil
+}
+
+// topRows builds the usage rows with the pods or nodes read for percentages.
+// When that read fails the rows keep their usage and the note says why.
+func (ks *k8sServer) topRows(ctx context.Context, args topArgs, result *MetricsResult) ([]usageRow, string) {
+	if args.Target == targetNodes {
+		nodes, err := listTyped[corev1.Node](ctx, ks.cluster, "nodes", GetRequest{})
+		if err != nil {
+			return nodeUsageRows(result.Nodes, nil), usageNote("nodes", err)
+		}
+		return nodeUsageRows(result.Nodes, nodeSpecs(nodes)), ""
+	}
+	pods, err := listTyped[corev1.Pod](ctx, ks.cluster, "pods", GetRequest{
+		Namespace: args.Namespace, AllNamespaces: args.AllNamespaces, LabelSelector: args.LabelSelector,
+	})
+	if err != nil {
+		return podUsageRows(result.Pods, nil, args.Containers), usageNote("pods", err)
+	}
+	return podUsageRows(result.Pods, podSpecs(pods), args.Containers), ""
 }

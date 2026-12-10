@@ -343,5 +343,13 @@ func validateTopArgs(a topArgs) (err error) {
 	if err := validateOptionalName("namespace", a.Namespace); err != nil {
 		return err
 	}
+	switch a.SortBy {
+	case "", sortByCPU, sortByMemory, sortByName:
+	default:
+		return fmt.Errorf("invalid sort_by %q: must be %q, %q or %q", a.SortBy, sortByCPU, sortByMemory, sortByName)
+	}
+	if a.Limit < noTopLimit {
+		return fmt.Errorf("argument %q must be %d or greater, got %d", "limit", noTopLimit, a.Limit)
+	}
 	return validateSelector(selectorLabel, a.LabelSelector)
 }

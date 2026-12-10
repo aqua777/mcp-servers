@@ -135,8 +135,8 @@ func (s *oplogTestSuite) TestOperationAttrsAllowList() {
 			[]string{"pod", "namespace", "container", "previous", "tail_lines", "max_line_bytes", "since"}},
 		{ToolGetEvents, `{"namespace":"n","all_namespaces":true,"object_kind":"Pod","object_name":"p","warnings_only":true}`,
 			[]string{"namespace", "all_namespaces", "object_kind", "object_name", "warnings_only"}},
-		{ToolTop, `{"target":"pods","namespace":"n","all_namespaces":true,"label_selector":"a=b"}`,
-			[]string{"target", "namespace", "all_namespaces", "label_selector"}},
+		{ToolTop, `{"target":"pods","namespace":"n","sort_by":"memory","all_namespaces":true,"containers":true,"label_selector":"a=b","limit":5}`,
+			[]string{"target", "namespace", "sort_by", "all_namespaces", "containers", "label_selector", "limit"}},
 		{ToolRolloutStatus, `{"kind":"deployments","name":"x","namespace":"n"}`, []string{"kind", "name", "namespace"}},
 		{ToolListContexts, `{}`, nil},
 	}

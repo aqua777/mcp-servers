@@ -28,8 +28,7 @@ func tsvCell(s string) string {
 	return strings.NewReplacer("\t", " ", "\r", "", "\n", " ").Replace(s)
 }
 
-// tsvRows renders rows as tab-separated lines. Unlike alignRows it spends no
-// tokens on padding.
+// tsvRows renders rows as tab-separated lines, spending no tokens on padding.
 func tsvRows(rows [][]string) string {
 	lines := make([]string, len(rows))
 	for i, row := range rows {

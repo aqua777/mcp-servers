@@ -183,4 +183,10 @@ func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
 
 	s.NoError(validateTopArgs(topArgs{Target: "nodes"}))
 	s.ErrorContains(validateTopArgs(topArgs{Target: "services"}), "target")
+	for _, sortBy := range []string{"", "cpu", "memory", "name"} {
+		s.NoError(validateTopArgs(topArgs{Target: "pods", SortBy: sortBy}), sortBy)
+	}
+	s.NoError(validateTopArgs(topArgs{Target: "pods", Limit: noTopLimit}))
+	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", SortBy: "bogus"}), "sort_by")
+	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", Limit: -2}), "limit")
 }

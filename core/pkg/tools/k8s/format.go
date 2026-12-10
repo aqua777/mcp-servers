@@ -180,31 +180,6 @@ func truncateRecords(records []string, limit int) (text string, omittedRecords, 
 	return text + marker, omittedRecords, omittedBytes
 }
 
-// alignRows renders rows as left-aligned columns separated by two spaces.
-func alignRows(rows [][]string) string {
-	widths := map[int]int{}
-	for _, row := range rows {
-		for i, cell := range row {
-			widths[i] = max(widths[i], len(cell))
-		}
-	}
-	lines := make([]string, len(rows))
-	for r, row := range rows {
-		var sb strings.Builder
-		for i, cell := range row {
-			if i > 0 {
-				sb.WriteString("  ")
-			}
-			sb.WriteString(cell)
-			if i < len(row)-1 {
-				sb.WriteString(strings.Repeat(" ", widths[i]-len(cell)))
-			}
-		}
-		lines[r] = sb.String()
-	}
-	return strings.Join(lines, "\n")
-}
-
 // renderTable renders a Table as a tab-separated table. Summary mode shows
 // only priority-0 columns (kubectl's default); wide mode shows all. All-"<none>"
 // columns are dropped either way. A continuation line precedes the table when
@@ -286,26 +261,6 @@ func renderLogs(r LogResult, previous, grepped bool, window string) string {
 	}
 	parts = append(parts, r.Text)
 	return strings.Join(parts, "\n")
-}
-
-// renderMetrics renders usage for target in millicores and MiB: per container
-// for pods, per node for nodes.
-func renderMetrics(target string, r *MetricsResult) string {
-	const mib = 1024 * 1024
-	if target == targetNodes {
-		rows := [][]string{{"NAME", "CPU", "MEMORY"}}
-		for _, n := range r.Nodes {
-			rows = append(rows, []string{n.Name, fmt.Sprintf("%dm", n.CPUMilli), fmt.Sprintf("%dMi", n.MemoryBytes/mib)})
-		}
-		return alignRows(rows)
-	}
-	rows := [][]string{{"NAMESPACE", "POD", "CONTAINER", "CPU", "MEMORY"}}
-	for _, p := range r.Pods {
-		for _, c := range p.Containers {
-			rows = append(rows, []string{p.Namespace, p.Name, c.Name, fmt.Sprintf("%dm", c.CPUMilli), fmt.Sprintf("%dMi", c.MemoryBytes/mib)})
-		}
-	}
-	return alignRows(rows)
 }
 
 // renderRollout renders a rollout verdict, counts and conditions.

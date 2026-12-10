@@ -87,9 +87,10 @@ var loggedArgs = map[string][]loggedArg{
 		sameName(argBool, "warnings_only"),
 		sameName(argInt, "limit")),
 	ToolTop: concatArgs(
-		sameName(argString, "target", "namespace"),
-		sameName(argBool, "all_namespaces"),
-		sameName(argSelector, "label_selector")),
+		sameName(argString, "target", "namespace", "sort_by"),
+		sameName(argBool, "all_namespaces", "containers"),
+		sameName(argSelector, "label_selector"),
+		sameName(argInt, "limit")),
 	ToolRolloutStatus: sameName(argString, "kind", "name", "namespace"),
 }
 
