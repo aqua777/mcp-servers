@@ -316,12 +316,18 @@ func (a *apiRecorder) recordedMethods() []string {
 // that all point at server.
 func writeKubeconfig(t *testing.T, server string) string {
 	t.Helper()
+	return writeKubeconfigAs(t, server, "u")
+}
+
+// writeKubeconfigAs is writeKubeconfig with a chosen kubeconfig user name.
+func writeKubeconfigAs(t *testing.T, server, user string) string {
+	t.Helper()
 	cfg := clientcmdapi.NewConfig()
 	cfg.CurrentContext = "a"
 	cfg.Clusters["cl"] = &clientcmdapi.Cluster{Server: server}
-	cfg.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "t"}
+	cfg.AuthInfos[user] = &clientcmdapi.AuthInfo{Token: "t"}
 	for _, name := range []string{"a", "b", "c"} {
-		cfg.Contexts[name] = &clientcmdapi.Context{Cluster: "cl", AuthInfo: "u"}
+		cfg.Contexts[name] = &clientcmdapi.Context{Cluster: "cl", AuthInfo: user}
 	}
 	path := filepath.Join(t.TempDir(), "kubeconfig")
 	if err := clientcmd.WriteToFile(*cfg, path); err != nil {
@@ -788,4 +794,219 @@ func (s *LifecycleTestSuite) TestShutdownWithOpenEventStream() {
 	case <-time.After(shutdownGrace + 3*time.Second):
 		s.Fail("open event stream blocked shutdown")
 	}
+}
+
+// operationLogMarker is the log message of one operation record.
+const operationLogMarker = "k8s operation"
+
+// userMarker is a kubeconfig user name that must never reach the output.
+const userMarker = "user-marker-7731"
+
+// operationLines returns the operation-log lines of out.
+func operationLines(out string) []string {
+	var lines []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, operationLogMarker) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// logField returns the value of key=value in a text-format log line, or "".
+func logField(line, key string) string {
+	for _, field := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(field, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// OperationLogTestSuite runs the real runHTTPServer and inspects the process
+// stdout and stderr it produces.
+type OperationLogTestSuite struct {
+	suite.Suite
+	api        *apiRecorder
+	kubeconfig string
+}
+
+func TestOperationLogTestSuite(t *testing.T) {
+	suite.Run(t, new(OperationLogTestSuite))
+}
+
+func (s *OperationLogTestSuite) SetupTest() {
+	s.api = newAPIRecorder(s.T())
+	s.kubeconfig = writeKubeconfigAs(s.T(), s.api.URL, userMarker)
+}
+
+// run starts runHTTPServer on a free port with the token, calls drive with the
+// base URL, stops the server and returns what it wrote to stdout and stderr.
+func (s *OperationLogTestSuite) run(drive func(base string)) (stdout, stderr string) {
+	addrs := make(chan string, 1)
+	orig := listenTCP
+	listenTCP = func(address string) (net.Listener, error) {
+		ln, err := orig(address)
+		if err == nil {
+			addrs <- ln.Addr().String()
+		}
+		return ln, err
+	}
+	s.T().Cleanup(func() { listenTCP = orig })
+
+	return captureStd(s.T(), func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		cfg := httpConfig{Listen: "127.0.0.1:0", Token: testToken, SessionTimeout: time.Minute}
+		go func() { done <- runHTTPServer(ctx, cfg, k8stools.Options{Kubeconfig: s.kubeconfig}) }()
+		select {
+		case addr := <-addrs:
+			drive("http://" + addr)
+		case <-time.After(5 * time.Second):
+			s.FailNow("server did not bind")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			s.NoError(err)
+		case <-time.After(10 * time.Second):
+			s.FailNow("server did not stop")
+		}
+	})
+}
+
+// connect opens an authorized MCP session against base.
+func (s *OperationLogTestSuite) connect(base string) *mcp.ClientSession {
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   base + "/mcp",
+		HTTPClient: &http.Client{Transport: tokenTransport{token: testToken}},
+	}, nil)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+// call invokes tool and requires a successful result.
+func (s *OperationLogTestSuite) call(session *mcp.ClientSession, tool string, args map[string]any) {
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	s.Require().NoError(err)
+	s.Require().False(res.IsError, tool)
+}
+
+func (s *OperationLogTestSuite) TestNewOperationLoggerWritesTextRecords() {
+	var buf bytes.Buffer
+	logger := newOperationLogger(&buf)
+	logger.Debug("dropped")
+	logger.Info(operationLogMarker, "tool", "x")
+
+	out := buf.String()
+	s.NotContains(out, "dropped")
+	s.Equal(1, strings.Count(out, "\n"))
+	for _, want := range []string{"time=", "level=INFO", `msg="k8s operation"`, "tool=x"} {
+		s.Contains(out, want)
+	}
+}
+
+func (s *OperationLogTestSuite) TestOneLinePerCallAndNoLeaks() {
+	var sessionIDs []string
+	stdout, stderr := s.run(func(base string) {
+		session := s.connect(base)
+		sessionIDs = append(sessionIDs, session.ID())
+		s.call(session, k8stools.ToolListContexts, nil)
+		s.call(session, k8stools.ToolGetResources, map[string]any{"kind": "pods", "namespace": "default"})
+	})
+
+	lines := operationLines(stdout)
+	s.Require().Len(lines, 2, stdout)
+	s.Equal("k8s_list_contexts", logField(lines[0], "tool"))
+	s.Equal("k8s_get_resources", logField(lines[1], "tool"))
+	for _, line := range lines {
+		s.Equal("ok", logField(line, "outcome"), line)
+		s.NotEmpty(logField(line, "duration"), line)
+	}
+
+	s.Require().NotEmpty(sessionIDs[0])
+	apiHost := strings.TrimPrefix(s.api.URL, "http://")
+	for _, secret := range []string{testToken, sessionIDs[0], apiHost, userMarker} {
+		s.NotContains(stdout, secret)
+		s.NotContains(stderr, secret)
+	}
+}
+
+func (s *OperationLogTestSuite) TestSessionsHaveOwnTagAndContext() {
+	stdout, _ := s.run(func(base string) {
+		a, b := s.connect(base), s.connect(base)
+		s.call(a, k8stools.ToolUseContext, map[string]any{"name": "b"})
+		s.call(a, k8stools.ToolListContexts, nil)
+		s.call(b, k8stools.ToolListContexts, nil)
+	})
+
+	lines := operationLines(stdout)
+	s.Require().Len(lines, 3, stdout)
+	var tagA string
+	for _, line := range lines {
+		if logField(line, "tool") == "k8s_use_context" {
+			tagA = logField(line, "session")
+			s.Equal("a", logField(line, "context"))
+			s.Equal("b", logField(line, "target_context"))
+		}
+	}
+	s.Require().NotEmpty(tagA, "session A line missing")
+	var listA, listB string
+	for _, line := range lines {
+		if logField(line, "tool") != "k8s_list_contexts" {
+			continue
+		}
+		if logField(line, "session") == tagA {
+			listA = line
+		} else {
+			listB = line
+		}
+	}
+	s.Require().NotEmpty(listA, "session A list line missing")
+	s.Require().NotEmpty(listB, "session B line missing")
+	tagB := logField(listB, "session")
+	s.NotEmpty(tagB)
+	s.NotEqual(tagA, tagB)
+	s.Equal("b", logField(listA, "context"), listA)
+	s.Equal("a", logField(listB, "context"), listB)
+}
+
+func (s *OperationLogTestSuite) TestUnauthorizedAndHealthzAreNotLogged() {
+	stdout, _ := s.run(func(base string) {
+		resp, err := http.Post(base+"/mcp", "application/json", strings.NewReader(initializeBody))
+		s.Require().NoError(err)
+		_ = resp.Body.Close()
+		s.Equal(http.StatusUnauthorized, resp.StatusCode)
+
+		resp, err = http.Get(base + "/healthz")
+		s.Require().NoError(err)
+		_ = resp.Body.Close()
+		s.Equal(http.StatusOK, resp.StatusCode)
+	})
+	s.Empty(operationLines(stdout), stdout)
+}
+
+func (s *OperationLogTestSuite) TestStdioDispatchHasNoOperationLogger() {
+	var gotOpts any
+	orig := runStdio
+	runStdio = func(_ context.Context, _ string, opts any) error {
+		gotOpts = opts
+		return nil
+	}
+	s.T().Cleanup(func() { runStdio = orig })
+
+	var err error
+	stdout, _ := captureStd(s.T(), func() {
+		err = newAppWithArgs(nil, func([]string) error {
+			return serveTransport(context.Background(), k8stools.Options{Kubeconfig: s.kubeconfig})
+		})
+	})
+	s.Require().NoError(err)
+	s.Empty(stdout)
+	opts, ok := gotOpts.(k8stools.Options)
+	s.Require().True(ok)
+	s.Nil(opts.OperationLogger)
 }

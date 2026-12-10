@@ -283,11 +283,21 @@ func serveHTTP(ctx context.Context, ln net.Listener, handler http.Handler) error
 // bound for "127.0.0.1:0".
 var listenTCP = func(address string) (net.Listener, error) { return net.Listen("tcp", address) }
 
+// newOperationLogger returns the operation logger for HTTP mode.
+//
+// The w argument is the destination (os.Stdout in production). The result is a
+// text-format slog logger at level Info with the default attribute keys (time,
+// level, msg); it is safe for concurrent use.
+func newOperationLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
+}
+
 // runHTTPServer binds cfg.Listen and serves the MCP endpoint until ctx is
 // cancelled.
 //
 // The ctx argument is cancelled on SIGINT/SIGTERM; cfg is the validated
-// configuration; opts are the k8s.Options for each session's server. It fails
+// configuration; opts are the k8s.Options for each session's server (the
+// operation logger on stdout is set on a local copy). It fails
 // on validateHTTPConfig errors (before binding) and on bind failure.
 func runHTTPServer(ctx context.Context, cfg httpConfig, opts k8stools.Options) error {
 	if err := validateHTTPConfig(cfg); err != nil {
@@ -297,6 +307,7 @@ func runHTTPServer(ctx context.Context, cfg httpConfig, opts k8stools.Options) e
 	if err != nil {
 		return fmt.Errorf("cannot listen on %s: %w", cfg.Listen, err)
 	}
+	opts.OperationLogger = newOperationLogger(os.Stdout)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	logger.Info("k8s-mcp serving Streamable HTTP", "address", ln.Addr().String(), "path", "/mcp", "auth", cfg.Token != "")
 	mux := newHTTPMux(newMCPHandler(ctx, opts, cfg.SessionTimeout, logger), cfg.Token)

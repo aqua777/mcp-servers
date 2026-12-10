@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -38,6 +39,12 @@ type Options struct {
 	MaxLogBytes int
 	// MaxOutputBytes caps all non-log output. Zero means 262144.
 	MaxOutputBytes int
+	// OperationLogger receives one record per tools/call: tool, session tag,
+	// context, allow-listed target arguments, outcome and duration. Nil disables
+	// operation logging. Records never contain results, tokens, cluster endpoints
+	// or user identities. The logger must be safe for concurrent use (every
+	// *slog.Logger is) and may be shared by all sessions.
+	OperationLogger *slog.Logger
 }
 
 // ContextInfo describes one kubeconfig context.

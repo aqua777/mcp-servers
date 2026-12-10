@@ -78,6 +78,9 @@ func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
 func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 	ks := &k8sServer{cluster: cluster, fmt: f, defaultTailLines: opts.DefaultTailLines}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-k8s", Version: "1.0.0"}, &mcp.ServerOptions{})
+	if opts.OperationLogger != nil {
+		server.AddReceivingMiddleware(operationLog(opts.OperationLogger, cluster))
+	}
 	notDestructive := false
 
 	server.AddTool(&mcp.Tool{

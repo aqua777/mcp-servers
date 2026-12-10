@@ -124,6 +124,21 @@ The endpoint is `/mcp`; `GET /healthz` answers `200 ok` without authentication a
 - **Whoever can reach the port acts with your kubeconfig identity** (read-only, but with your read permissions). Keep it on loopback unless you need otherwise.
 - Not supported: SSE transport, CORS, rate limiting, multiple tokens.
 
+## Operation log
+
+In HTTP mode the server writes one line to **stdout** for every tool call, so you can watch what an agent does from the terminal that runs the server. Diagnostics (startup line, errors) stay on stderr.
+
+```
+time=2026-12-10T16:42:07.113+01:00 level=INFO msg="k8s operation" session=3fa9c1d2 tool=k8s_get_resources context=prod-eu kind=pods namespace=payments label_selector="app=web" outcome=ok duration=41.2ms
+time=2026-12-10T16:42:09.870+01:00 level=WARN msg="k8s operation" session=3fa9c1d2 tool=k8s_get_logs context=prod-eu pod=web-7d9f namespace=payments container=app previous=true tail_lines=100 outcome=error duration=18ms
+```
+
+What is logged: a short tag of the MCP session (a hash, not the session ID), the tool, the active context, the target arguments of the call (kind, name, namespace, selectors, pod, container, limits and similar), the outcome (`ok`, or `error` at WARN level) and the duration. Values are length-capped and cannot inject extra lines. Label and field selector values whose key looks secret-bearing (for example `password=...`) are shown as `***`.
+
+What is not logged: results, log contents, error messages, `continue` tokens, the bearer token, the cluster URL, the kubeconfig user, the session ID, and non-tool requests (`initialize`, `tools/list`, health checks, rejected `401` requests).
+
+There is no flag for it: it is always on in HTTP mode. In stdio mode nothing is logged, because stdout carries the MCP protocol frames.
+
 ## Permissions notes
 
 The server can do exactly what the kubeconfig identity can read. Use a read-only user or role for incident work; `--allowed-contexts` and `--allowed-namespaces` add a further client-side restriction but do not replace RBAC. Pod `env[].value` literals are returned unredacted.
