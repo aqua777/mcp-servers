@@ -330,8 +330,9 @@ func (s *resourcesTestSuite) TestHandlerAPIResources() {
 	s.False(res.IsError)
 	txt := resultText(res)
 	s.Contains(txt, "context: a  cluster: cl-a")
-	s.Contains(txt, "NAME")
-	s.Contains(txt, "deployments")
+	s.Contains(txt, "v1 namespaced: events (ev), pods (po)")
+	s.Contains(txt, "apps/v1 namespaced: deployments (deploy)")
+	s.NotContains(txt, "NAME")
 	s.Contains(txt, "secrets")
 
 	res = callTool(s.T(), cs, ToolAPIResources, map[string]any{"api_group": "apps", "namespaced": true})
@@ -351,8 +352,20 @@ func (s *resourcesTestSuite) TestHandlerAPIResourcesPartialWarns() {
 	})
 	res := callTool(s.T(), cs, ToolAPIResources, nil)
 	s.False(res.IsError)
-	s.Contains(resultText(res), "warning:")
+	s.Contains(resultText(res), "\ndiscovery incomplete: apps/v1")
 	s.Contains(resultText(res), "pods")
+
+	res = callTool(s.T(), cs, ToolAPIResources, nil)
+	s.False(res.IsError)
+	s.NotContains(resultText(res), "discovery incomplete")
+	s.Contains(resultText(res), "pods")
+}
+
+func (s *resourcesTestSuite) TestHandlerAPIResourcesEmpty() {
+	cs, _ := s.serve(Options{}, nil)
+	res := callTool(s.T(), cs, ToolAPIResources, map[string]any{"name_contains": "zzz-none"})
+	s.False(res.IsError)
+	s.Contains(resultText(res), "no resources")
 }
 
 func (s *resourcesTestSuite) TestHandlerAPIResourcesJSON() {

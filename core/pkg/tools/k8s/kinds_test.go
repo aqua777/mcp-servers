@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -193,4 +194,77 @@ func (s *kindsTestSuite) TestEmptyDiscoveryYieldsEmptyList() {
 	s.Require().NoError(err)
 	s.NotNil(got)
 	s.Empty(got)
+}
+
+func (s *kindsTestSuite) TestRenderAPIResourcesGrouped() {
+	got := renderAPIResources([]APIResource{
+		{Group: "apps", Version: "v1", Name: "deployments", Kind: "Deployment", Namespaced: true, ShortNames: []string{"deploy"}},
+		{Group: "apps", Version: "v1", Name: "statefulsets", Kind: "StatefulSet", Namespaced: true, ShortNames: []string{"sts", "ss"}},
+		{Group: "", Version: "v1", Name: "pods", Kind: "Pod", Namespaced: true, ShortNames: []string{"po"}},
+		{Group: "", Version: "v1", Name: "nodes", Kind: "Node", ShortNames: []string{"no"}},
+		{Group: "", Version: "v1", Name: "bindings", Kind: "Binding", Namespaced: true},
+		{Group: "admissionregistration.k8s.io", Version: "v1", Name: "mutatingwebhookconfigurations", Kind: "M"},
+		{Group: "apps", Version: "v1", Name: "x", Kind: "X"},
+	})
+	s.Equal(`v1 cluster: nodes (no)
+v1 namespaced: pods (po), bindings
+admissionregistration.k8s.io/v1 cluster: mutatingwebhookconfigurations
+apps/v1 cluster: x
+apps/v1 namespaced: deployments (deploy), statefulsets (sts,ss)`, got)
+	s.NotContains(got, "Deployment")
+	s.Equal("no resources", renderAPIResources(nil))
+}
+
+func (s *kindsTestSuite) TestGroupAPIResourcesOrdersVersions() {
+	groups := groupAPIResources([]APIResource{
+		{Group: "g", Version: "v2", Name: "b"},
+		{Group: "g", Version: "v1", Name: "a"},
+	})
+	s.Require().Len(groups, 2)
+	s.Equal("v1", groups[0].version)
+}
+
+func (s *kindsTestSuite) TestAPIResourcesTextSmallerThanTable() {
+	var rs []APIResource
+	for _, g := range []string{"apps", "batch", "networking.k8s.io", "rbac.authorization.k8s.io"} {
+		for _, n := range []string{"alphas", "betas", "gammas", "deltas", "epsilons", "zetas"} {
+			rs = append(rs, APIResource{Group: g, Version: "v1", Name: n, Kind: "Kind" + n, Namespaced: true, ShortNames: []string{n[:2]}})
+		}
+	}
+	rows := [][]string{{"NAME", "SHORTNAMES", "APIVERSION", "NAMESPACED", "KIND"}}
+	for _, r := range rs {
+		rows = append(rows, []string{r.Name, strings.Join(r.ShortNames, ","), r.Group + "/" + r.Version, "true", r.Kind})
+	}
+	old := len(tsvRows(rows))
+	s.LessOrEqual(len(renderAPIResources(rs))*100, old*60)
+}
+
+func (s *kindsTestSuite) TestDiscoveryReportsPartialOncePerFailure() {
+	c := newDiscoveryCache(nil)
+	partial := &partialDiscoveryError{groupVersions: []string{"apps/v1"}}
+	other := &partialDiscoveryError{groupVersions: []string{"batch/v1"}}
+	s.Require().ErrorIs(c.report(partial), ErrPartialDiscovery)
+	s.NoError(c.report(partial))
+	s.Require().ErrorIs(c.report(other), ErrPartialDiscovery)
+	s.NoError(c.report(nil))
+	s.Require().ErrorIs(c.report(partial), ErrPartialDiscovery)
+	plain := errors.New("boom")
+	s.Equal(plain, c.report(plain))
+	s.Equal(plain, c.report(plain))
+}
+
+func (s *kindsTestSuite) TestPartialDiscoveryWarningOnceButResolveKeepsHint() {
+	c, _ := newRoutedCluster(s.T(), Options{}, map[string]stubResponse{
+		"/apis/apps/v1": {Status: 500, Body: statusBody(500, "InternalError", "boom")},
+	})
+	_, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().ErrorIs(err, ErrPartialDiscovery)
+	s.Equal("discovery incomplete: apps/v1", partialWarning(err))
+	got, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.NoError(err)
+	s.NotEmpty(got)
+	_, err = c.ResolveKind(context.Background(), "deployments")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "partial")
+	s.Equal("", partialWarning(errors.New("x")))
 }

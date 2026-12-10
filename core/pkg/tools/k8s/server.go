@@ -106,7 +106,7 @@ func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 
 	server.AddTool(&mcp.Tool{
 		Name:        ToolAPIResources,
-		Description: "Discovers the resource kinds the cluster serves: plural name, short names, API version, scope and kind. Use it to find the value for the kind argument of other tools.",
+		Description: "Discovers the resource kinds the cluster serves: plural name, short names, API version and scope, grouped one line per API version and scope. Use it to find the value for the kind argument of other tools.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",

@@ -24,11 +24,61 @@ const (
 
 // discoveryCache memoizes the discovered resource kinds for one context.
 // Partial results are returned but never cached, so a later call retries.
+// A given partial-discovery failure is reported to callers of report once; the
+// record is cleared when discovery succeeds completely.
 type discoveryCache struct {
 	client discovery.DiscoveryInterface
 
 	mu        sync.Mutex
 	resources []APIResource
+	reported  string
+}
+
+// partialDiscoveryError lists the group versions whose discovery failed. It
+// matches ErrPartialDiscovery.
+type partialDiscoveryError struct {
+	groupVersions []string
+}
+
+func (e *partialDiscoveryError) Error() string {
+	return ErrPartialDiscovery.Error() + ": " + strings.Join(e.groupVersions, ", ")
+}
+
+// Is reports whether target is ErrPartialDiscovery.
+func (e *partialDiscoveryError) Is(target error) bool { return target == ErrPartialDiscovery }
+
+// warning is the one-line text shown to callers.
+func (e *partialDiscoveryError) warning() string {
+	return "discovery incomplete: " + strings.Join(e.groupVersions, ", ")
+}
+
+// partialWarning returns the one-line warning for err, or "" when err is not a
+// partial-discovery error.
+func partialWarning(err error) string {
+	var pe *partialDiscoveryError
+	if errors.As(err, &pe) {
+		return pe.warning()
+	}
+	return ""
+}
+
+// report returns err unchanged unless it is a partial-discovery error already
+// reported for the same group versions, in which case it returns nil.
+func (d *discoveryCache) report(err error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err == nil {
+		d.reported = ""
+		return nil
+	}
+	if !errors.Is(err, ErrPartialDiscovery) {
+		return err
+	}
+	if d.reported == err.Error() {
+		return nil
+	}
+	d.reported = err.Error()
+	return err
 }
 
 // newDiscoveryCache returns an empty cache over client.
@@ -57,8 +107,14 @@ func (d *discoveryCache) get() ([]APIResource, error) {
 func fetchResources(client discovery.DiscoveryInterface) ([]APIResource, error) {
 	lists, err := discovery.ServerPreferredResources(client)
 	resources := flattenResourceLists(lists)
-	if err != nil && discovery.IsGroupDiscoveryFailedError(err) {
-		return resources, fmt.Errorf("%w: %v", ErrPartialDiscovery, err)
+	var failed *discovery.ErrGroupDiscoveryFailed
+	if errors.As(err, &failed) {
+		gvs := make([]string, 0, len(failed.Groups))
+		for gv := range failed.Groups {
+			gvs = append(gvs, gv.String())
+		}
+		sort.Strings(gvs)
+		return resources, &partialDiscoveryError{groupVersions: gvs}
 	}
 	if err != nil {
 		return nil, err
@@ -210,8 +266,16 @@ func selectKind(kind string, matches []APIResource) (APIResource, error) {
 	return APIResource{}, fmt.Errorf("kind %q is ambiguous: matches %s; qualify it as resource.group", kind, describeCandidates(matches))
 }
 
-// APIResources lists discoverable resource kinds, optionally filtered.
+// APIResources lists discoverable resource kinds, optionally filtered. A
+// partial-discovery error is returned only the first time a given failure is
+// seen; later calls return the resources alone until discovery changes.
 func (c *kubeCluster) APIResources(ctx context.Context, f APIResourceFilter) ([]APIResource, error) {
+	return c.discover(ctx, f, true)
+}
+
+// discover lists resources like APIResources; quiet suppresses an already
+// reported partial-discovery error.
+func (c *kubeCluster) discover(ctx context.Context, f APIResourceFilter, quiet bool) ([]APIResource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -219,6 +283,9 @@ func (c *kubeCluster) APIResources(ctx context.Context, f APIResourceFilter) ([]
 	all, err := cs.kinds.get()
 	if err != nil && !errors.Is(err, ErrPartialDiscovery) {
 		return nil, toAPIError(cs.info, err, "get", "apiresources", "")
+	}
+	if quiet {
+		err = cs.kinds.report(err)
 	}
 	return filterResources(all, f), err
 }
@@ -229,7 +296,7 @@ func (c *kubeCluster) ResolveKind(ctx context.Context, kind string) (APIResource
 	if isSecretKind(kind) {
 		return APIResource{}, ErrSecretsRefused
 	}
-	all, err := c.APIResources(ctx, APIResourceFilter{})
+	all, err := c.discover(ctx, APIResourceFilter{}, false)
 	if err != nil && !errors.Is(err, ErrPartialDiscovery) {
 		return APIResource{}, err
 	}
@@ -285,13 +352,13 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	resources = filterByName(resources, args.NameContains)
 	data := apiResourcesData{Resources: resources}
 	if errors.Is(err, ErrPartialDiscovery) {
-		data.Warning = err.Error()
+		data.Warning = partialWarning(err)
 	} else if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
 	text := renderAPIResources(resources)
 	if data.Warning != "" {
-		text += "\nwarning: " + data.Warning
+		text += "\n" + data.Warning
 	}
 	res, err := ks.fmt.ok(format, cur, "", text, data)
 	if err != nil {
@@ -300,12 +367,74 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	return res, nil
 }
 
-// renderAPIResources renders resources as a tab-separated table.
-func renderAPIResources(resources []APIResource) string {
-	rows := [][]string{{"NAME", "SHORTNAMES", "APIVERSION", "NAMESPACED", "KIND"}}
-	for _, r := range resources {
-		gv := schema.GroupVersion{Group: r.Group, Version: r.Version}.String()
-		rows = append(rows, []string{r.Name, strings.Join(r.ShortNames, ","), gv, fmt.Sprint(r.Namespaced), r.Kind})
+// apiResourceGroup is one output line of renderAPIResources.
+type apiResourceGroup struct {
+	group, version string
+	namespaced     bool
+	entries        []string
+}
+
+// scopeLabel names a resource scope in the listing.
+func scopeLabel(namespaced bool) string {
+	if namespaced {
+		return "namespaced"
 	}
-	return tsvRows(rows)
+	return "cluster"
+}
+
+// resourceEntry renders "name (short1,short2)" or just "name".
+func resourceEntry(r APIResource) string {
+	if len(r.ShortNames) == 0 {
+		return r.Name
+	}
+	return r.Name + " (" + strings.Join(r.ShortNames, ",") + ")"
+}
+
+// groupAPIResources buckets resources by apiVersion and scope, core first and
+// then alphabetically by group, version and scope.
+func groupAPIResources(resources []APIResource) []*apiResourceGroup {
+	type key struct {
+		group, version string
+		namespaced     bool
+	}
+	index := map[key]*apiResourceGroup{}
+	var groups []*apiResourceGroup
+	for _, r := range resources {
+		k := key{r.Group, r.Version, r.Namespaced}
+		g, ok := index[k]
+		if !ok {
+			g = &apiResourceGroup{group: r.Group, version: r.Version, namespaced: r.Namespaced}
+			index[k] = g
+			groups = append(groups, g)
+		}
+		g.entries = append(g.entries, resourceEntry(r))
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		a, b := groups[i], groups[j]
+		if (a.group == "") != (b.group == "") {
+			return a.group == ""
+		}
+		if a.group != b.group {
+			return a.group < b.group
+		}
+		if a.version != b.version {
+			return a.version < b.version
+		}
+		return !a.namespaced && b.namespaced
+	})
+	return groups
+}
+
+// renderAPIResources renders resources grouped by apiVersion and scope, one
+// line per group: "apps/v1 namespaced: deployments (deploy), ...".
+func renderAPIResources(resources []APIResource) string {
+	if len(resources) == 0 {
+		return "no resources"
+	}
+	var lines []string
+	for _, g := range groupAPIResources(resources) {
+		gv := schema.GroupVersion{Group: g.group, Version: g.version}.String()
+		lines = append(lines, fmt.Sprintf("%s %s: %s", gv, scopeLabel(g.namespaced), strings.Join(g.entries, ", ")))
+	}
+	return strings.Join(lines, "\n")
 }
