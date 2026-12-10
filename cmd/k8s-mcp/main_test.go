@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aqua777/krait"
+	"github.com/aqua777/mcp-servers/common"
 	k8stools "github.com/aqua777/mcp-servers/core/pkg/tools/k8s"
 	"github.com/stretchr/testify/suite"
 	"k8s.io/klog/v2"
@@ -30,7 +32,7 @@ func TestMainTestSuite(t *testing.T) {
 
 var flagEnvVars = []string{
 	"K8S_CONTEXT", "K8S_ALLOWED_CONTEXTS", "K8S_ALLOWED_NAMESPACES", "K8S_OUTPUT_FORMAT",
-	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT",
+	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT", "K8S_TRANSPORT", "K8S_LISTEN", "K8S_AUTH_TOKEN",
 }
 
 // SetupTest clears krait state and any ambient K8S_* variables.
@@ -42,21 +44,25 @@ func (s *MainTestSuite) SetupTest() {
 	}
 }
 
-// parse runs the real command line with args and returns the resulting Options.
-func (s *MainTestSuite) parse(args ...string) (k8stools.Options, error) {
+// newAppWithArgs runs the real command line with args and the given run function.
+func newAppWithArgs(args []string, run func([]string) error) error {
 	krait.Reset()
 	origArgs := os.Args
 	os.Args = append([]string{"k8s-mcp"}, args...)
 	defer func() { os.Args = origArgs }()
+	return newApp(run).Execute()
+}
 
+// parse runs the real command line with args and returns the resulting Options.
+func (s *MainTestSuite) parse(args ...string) (k8stools.Options, error) {
 	var (
 		opts k8stools.Options
 		perr error
 	)
-	err := newApp(func([]string) error {
+	err := newAppWithArgs(args, func([]string) error {
 		opts, perr = optionsFromFlags()
 		return perr
-	}).Execute()
+	})
 	return opts, err
 }
 
@@ -156,6 +162,60 @@ func (s *MainTestSuite) TestRunFailsClearlyOnMissingKubeconfig() {
 	err := newApp(runK8sServer).Execute()
 	s.Require().Error(err)
 	s.Contains(err.Error(), "error running k8s server")
+}
+
+func (s *MainTestSuite) TestTransportFlagMapping() {
+	var got string
+	run := func([]string) error {
+		got = krait.GetString(keyTransport)
+		return nil
+	}
+	s.Require().NoError(newAppWithArgs(nil, run))
+	s.Equal(transportStdio, got)
+
+	s.Require().NoError(newAppWithArgs([]string{"--transport", "http"}, run))
+	s.Equal(transportHTTP, got)
+
+	s.T().Setenv("K8S_TRANSPORT", "http")
+	s.Require().NoError(newAppWithArgs(nil, run))
+	s.Equal(transportHTTP, got)
+}
+
+func (s *MainTestSuite) TestDefaultTransportDispatchesToStdio() {
+	var gotName string
+	var gotOpts any
+	orig := runStdio
+	runStdio = func(_ context.Context, name string, opts any) error {
+		gotName, gotOpts = name, opts
+		return nil
+	}
+	s.T().Cleanup(func() { runStdio = orig })
+
+	opts := k8stools.Options{Context: "x"}
+	run := func([]string) error { return serveTransport(context.Background(), opts) }
+	s.Require().NoError(newAppWithArgs(nil, run))
+	s.Equal(common.MCP_K8s, gotName)
+	s.Equal(opts, gotOpts)
+}
+
+func (s *MainTestSuite) TestHTTPTransportDispatchesToHTTPServer() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // already cancelled: the server binds, then stops at once
+	run := func([]string) error { return serveTransport(ctx, k8stools.Options{}) }
+	s.NoError(newAppWithArgs([]string{"--transport", "http", "--listen", "127.0.0.1:0"}, run))
+}
+
+func (s *MainTestSuite) TestRunRejectsUnknownTransport() {
+	err := newAppWithArgs([]string{"--transport", "sse"}, runK8sServer)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "error running k8s server")
+	s.Contains(err.Error(), "stdio, http")
+}
+
+func (s *MainTestSuite) TestRunHTTPRejectsExposedBindWithoutToken() {
+	err := newAppWithArgs([]string{"--transport", "http", "--listen", "0.0.0.0:0"}, runK8sServer)
+	s.Require().Error(err)
+	s.Contains(err.Error(), "--auth-token")
 }
 
 func (s *MainTestSuite) TestRunRejectsInvalidFlagsBeforeStarting() {

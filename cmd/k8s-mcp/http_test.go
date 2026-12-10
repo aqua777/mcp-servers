@@ -1,0 +1,534 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aqua777/krait"
+	k8stools "github.com/aqua777/mcp-servers/core/pkg/tools/k8s"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+// Coverage exceptions (verified by docs/sprints/current/demos/phase1_http.go):
+// runHTTPServer's serving path after a successful bind (signal-driven shutdown
+// of the real process) and real exposure on non-loopback interfaces.
+
+const testToken = "s3cret-token"
+
+// ConfigTestSuite covers transport and HTTP configuration parsing.
+type ConfigTestSuite struct {
+	suite.Suite
+}
+
+func TestConfigTestSuite(t *testing.T) {
+	suite.Run(t, new(ConfigTestSuite))
+}
+
+func (s *ConfigTestSuite) SetupTest() {
+	krait.Reset()
+	for _, name := range flagEnvVars {
+		s.T().Setenv(name, "")
+	}
+}
+
+func (s *ConfigTestSuite) TestParseTransport() {
+	for raw, want := range map[string]string{"": transportStdio, "stdio": transportStdio, "http": transportHTTP} {
+		got, err := parseTransport(raw)
+		s.Require().NoError(err, raw)
+		s.Equal(want, got)
+	}
+	for _, raw := range []string{"sse", "HTTP", "grpc"} {
+		_, err := parseTransport(raw)
+		s.Require().Error(err, raw)
+		s.Contains(err.Error(), "stdio, http")
+	}
+}
+
+func (s *ConfigTestSuite) TestIsLoopbackListen() {
+	for _, listen := range []string{"127.0.0.1:8080", "localhost:1", "[::1]:80", "127.1.2.3:9"} {
+		got, err := isLoopbackListen(listen)
+		s.Require().NoError(err, listen)
+		s.True(got, listen)
+	}
+	for _, listen := range []string{"0.0.0.0:8080", "[::]:8080", ":8080", "10.0.0.5:80", "example.com:80"} {
+		got, err := isLoopbackListen(listen)
+		s.Require().NoError(err, listen)
+		s.False(got, listen)
+	}
+	for _, listen := range []string{"8080", "host:", "host:abc"} {
+		_, err := isLoopbackListen(listen)
+		s.Error(err, listen)
+	}
+}
+
+func (s *ConfigTestSuite) TestValidateHTTPConfig() {
+	s.NoError(validateHTTPConfig(httpConfig{Listen: "127.0.0.1:8080"}))
+	s.NoError(validateHTTPConfig(httpConfig{Listen: "0.0.0.0:8080", Token: "t"}))
+
+	err := validateHTTPConfig(httpConfig{Listen: "0.0.0.0:8080"})
+	s.Require().Error(err)
+	s.Contains(err.Error(), "--auth-token")
+	s.Contains(err.Error(), "reachable from other hosts")
+
+	s.Error(validateHTTPConfig(httpConfig{Listen: "nonsense"}))
+}
+
+// configFor parses args through the real command line and returns the result of
+// httpConfigFromFlags.
+func (s *ConfigTestSuite) configFor(args ...string) (httpConfig, error) {
+	krait.Reset()
+	var (
+		cfg  httpConfig
+		cerr error
+	)
+	err := newAppWithArgs(args, func([]string) error {
+		cfg, cerr = httpConfigFromFlags()
+		return cerr
+	})
+	return cfg, err
+}
+
+func (s *ConfigTestSuite) TestHTTPConfigFromFlags() {
+	cfg, err := s.configFor()
+	s.Require().NoError(err)
+	s.Equal(httpConfig{Listen: "127.0.0.1:8080", SessionTimeout: 30 * time.Minute}, cfg)
+
+	cfg, err = s.configFor("--listen", "0.0.0.0:9000", "--auth-token", "t")
+	s.Require().NoError(err)
+	s.Equal(httpConfig{Listen: "0.0.0.0:9000", Token: "t", SessionTimeout: defaultSessionTimeout}, cfg)
+
+	_, err = s.configFor("--listen", "0.0.0.0:9000")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "--auth-token")
+
+	_, err = s.configFor("--listen", "bogus")
+	s.Error(err)
+}
+
+func (s *ConfigTestSuite) TestHTTPConfigFromEnv() {
+	s.T().Setenv("K8S_LISTEN", "0.0.0.0:9001")
+	s.T().Setenv("K8S_AUTH_TOKEN", "from-env")
+	cfg, err := s.configFor()
+	s.Require().NoError(err)
+	s.Equal("0.0.0.0:9001", cfg.Listen)
+	s.Equal("from-env", cfg.Token)
+}
+
+// AuthTestSuite covers bearerAuth and the mux routing.
+type AuthTestSuite struct {
+	suite.Suite
+	calls int
+	next  http.Handler
+}
+
+func TestAuthTestSuite(t *testing.T) {
+	suite.Run(t, new(AuthTestSuite))
+}
+
+func (s *AuthTestSuite) SetupTest() {
+	s.calls = 0
+	s.next = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		s.calls++
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+func (s *AuthTestSuite) do(h http.Handler, method, path, authorization string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (s *AuthTestSuite) TestAcceptsCorrectToken() {
+	h := bearerAuth(testToken, s.next)
+	for _, header := range []string{"Bearer " + testToken, "bearer " + testToken, "BEARER " + testToken} {
+		s.Equal(http.StatusNoContent, s.do(h, http.MethodPost, "/mcp", header).Code, header)
+	}
+	s.Equal(3, s.calls)
+}
+
+func (s *AuthTestSuite) TestRejectsBadCredentials() {
+	h := bearerAuth(testToken, s.next)
+	for _, header := range []string{
+		"", "Basic xyz", "Bearer", "Bearer ", "Bearer wrong",
+		"Bearer " + testToken + "x", "Bearer " + testToken[:len(testToken)-1], testToken,
+	} {
+		rec := s.do(h, http.MethodPost, "/mcp", header)
+		s.Equal(http.StatusUnauthorized, rec.Code, header)
+		s.Equal("Bearer", rec.Header().Get("WWW-Authenticate"), header)
+	}
+	s.Zero(s.calls)
+}
+
+func (s *AuthTestSuite) TestEmptyTokenDisablesCheck() {
+	h := bearerAuth("", s.next)
+	s.Equal(http.StatusNoContent, s.do(h, http.MethodPost, "/mcp", "").Code)
+	s.Equal(http.StatusNoContent, s.do(h, http.MethodPost, "/mcp", "Bearer anything").Code)
+	s.Equal(2, s.calls)
+}
+
+func (s *AuthTestSuite) TestMuxRouting() {
+	mux := newHTTPMux(s.next, testToken)
+
+	rec := s.do(mux, http.MethodGet, "/healthz", "")
+	s.Equal(http.StatusOK, rec.Code)
+	s.Equal("ok", rec.Body.String())
+
+	s.Equal(http.StatusMethodNotAllowed, s.do(mux, http.MethodPost, "/healthz", "").Code)
+	s.Equal(http.StatusNotFound, s.do(mux, http.MethodGet, "/nope", "").Code)
+	s.Zero(s.calls, "healthz and unknown paths never reach the MCP handler")
+
+	s.Equal(http.StatusUnauthorized, s.do(mux, http.MethodPost, "/mcp", "").Code)
+	s.Zero(s.calls)
+	s.Equal(http.StatusNoContent, s.do(mux, http.MethodPost, "/mcp", "Bearer "+testToken).Code)
+	s.Equal(1, s.calls)
+}
+
+// apiRecorder is a fake kube-apiserver that records request methods.
+type apiRecorder struct {
+	*httptest.Server
+	mu      sync.Mutex
+	methods []string
+}
+
+func newAPIRecorder(t *testing.T) *apiRecorder {
+	t.Helper()
+	a := &apiRecorder{}
+	a.Server = httptest.NewServer(http.HandlerFunc(a.serve))
+	t.Cleanup(a.Close)
+	return a
+}
+
+func (a *apiRecorder) serve(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	a.methods = append(a.methods, r.Method)
+	a.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/api":
+		_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+	case "/apis":
+		_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`))
+	case "/api/v1":
+		_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"v1","resources":[{"name":"pods","kind":"Pod","namespaced":true,"verbs":["get","list"]}]}`))
+	default:
+		_, _ = w.Write([]byte(`{}`))
+	}
+}
+
+func (a *apiRecorder) recordedMethods() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.methods...)
+}
+
+// writeKubeconfig writes a kubeconfig with contexts a, b and c (current: a)
+// that all point at server.
+func writeKubeconfig(t *testing.T, server string) string {
+	t.Helper()
+	cfg := clientcmdapi.NewConfig()
+	cfg.CurrentContext = "a"
+	cfg.Clusters["cl"] = &clientcmdapi.Cluster{Server: server}
+	cfg.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "t"}
+	for _, name := range []string{"a", "b", "c"} {
+		cfg.Contexts[name] = &clientcmdapi.Context{Cluster: "cl", AuthInfo: "u"}
+	}
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := clientcmd.WriteToFile(*cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// tokenTransport adds a bearer token to every request.
+type tokenTransport struct {
+	token string
+}
+
+func (t tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+t.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// SessionTestSuite exercises the real handler end to end.
+type SessionTestSuite struct {
+	suite.Suite
+	api    *apiRecorder
+	logs   *bytes.Buffer
+	server *httptest.Server
+}
+
+func TestSessionTestSuite(t *testing.T) {
+	suite.Run(t, new(SessionTestSuite))
+}
+
+func (s *SessionTestSuite) SetupTest() {
+	s.api = newAPIRecorder(s.T())
+	s.start(k8stools.Options{Kubeconfig: writeKubeconfig(s.T(), s.api.URL)})
+}
+
+func (s *SessionTestSuite) start(opts k8stools.Options) {
+	s.logs = &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(s.logs, nil))
+	handler := newMCPHandler(context.Background(), opts, time.Minute, logger)
+	s.server = httptest.NewServer(newHTTPMux(handler, testToken))
+	s.T().Cleanup(s.server.Close)
+}
+
+func (s *SessionTestSuite) connect(token string) *mcp.ClientSession {
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   s.server.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: tokenTransport{token: token}},
+	}, nil)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func (s *SessionTestSuite) call(session *mcp.ClientSession, tool string, args map[string]any) string {
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	s.Require().NoError(err)
+	text := res.Content[0].(*mcp.TextContent).Text
+	s.False(res.IsError, text)
+	return text
+}
+
+// activeContext returns the name of the context marked active in a
+// k8s_list_contexts reply.
+func activeContext(listing string) string {
+	for _, line := range strings.Split(listing, "\n") {
+		if rest, ok := strings.CutPrefix(line, "* "); ok {
+			return strings.Fields(rest)[0]
+		}
+	}
+	return ""
+}
+
+func (s *SessionTestSuite) TestContextSwitchIsPerSession() {
+	one := s.connect(testToken)
+	two := s.connect(testToken)
+	s.Equal("a", activeContext(s.call(one, k8stools.ToolListContexts, nil)))
+	s.Equal("a", activeContext(s.call(two, k8stools.ToolListContexts, nil)))
+
+	s.call(one, k8stools.ToolUseContext, map[string]any{"name": "b"})
+
+	s.Equal("b", activeContext(s.call(one, k8stools.ToolListContexts, nil)))
+	s.Equal("a", activeContext(s.call(two, k8stools.ToolListContexts, nil)))
+	three := s.connect(testToken)
+	s.Equal("a", activeContext(s.call(three, k8stools.ToolListContexts, nil)))
+}
+
+func (s *SessionTestSuite) TestWrongTokenCannotConnect() {
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	_, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   s.server.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: tokenTransport{token: "wrong"}},
+	}, nil)
+	s.Error(err)
+}
+
+func (s *SessionTestSuite) TestOnlyReadRequestsReachAPIServer() {
+	session := s.connect(testToken)
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: k8stools.ToolAPIResources})
+	s.Require().NoError(err)
+	s.False(res.IsError)
+
+	methods := s.api.recordedMethods()
+	s.NotEmpty(methods)
+	for _, m := range methods {
+		s.Equal(http.MethodGet, m)
+	}
+}
+
+func (s *SessionTestSuite) TestSessionCreationFailureIsLogged() {
+	s.start(k8stools.Options{Kubeconfig: filepath.Join(s.T().TempDir(), "missing")})
+
+	req, err := http.NewRequest(http.MethodPost, s.server.URL+"/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	s.Require().NoError(err)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	s.Require().NoError(err)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	s.Equal(http.StatusBadRequest, resp.StatusCode)
+	s.Contains(s.logs.String(), "cannot create session server")
+	s.Contains(s.logs.String(), "missing")
+}
+
+// ServeTestSuite covers serveHTTP and runHTTPServer.
+type ServeTestSuite struct {
+	suite.Suite
+}
+
+func TestServeTestSuite(t *testing.T) {
+	suite.Run(t, new(ServeTestSuite))
+}
+
+// serve starts serveHTTP on a loopback listener and returns its address, the
+// cancel function and a channel carrying its result.
+func (s *ServeTestSuite) serve(h http.Handler) (string, context.CancelFunc, <-chan error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.T().Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- serveHTTP(ctx, ln, h) }()
+	return "http://" + ln.Addr().String(), cancel, done
+}
+
+func (s *ServeTestSuite) TestReturnsNilOnCancel() {
+	_, cancel, done := s.serve(http.NewServeMux())
+	cancel()
+	select {
+	case err := <-done:
+		s.NoError(err)
+	case <-time.After(2 * time.Second):
+		s.Fail("serveHTTP did not return")
+	}
+}
+
+func (s *ServeTestSuite) TestInFlightRequestCompletes() {
+	started := make(chan struct{})
+	url, cancel, done := s.serve(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte("finished"))
+	}))
+	body := make(chan string, 1)
+	go func() {
+		resp, err := http.Get(url)
+		if err != nil {
+			body <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		body <- string(b)
+	}()
+	<-started
+	cancel()
+
+	s.Equal("finished", <-body)
+	s.NoError(<-done)
+}
+
+func (s *ServeTestSuite) TestStuckHandlerDoesNotBlockShutdown() {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s.T().Cleanup(func() { close(release) })
+	url, cancel, done := s.serve(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}))
+	go func() {
+		if resp, err := http.Get(url); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	begin := time.Now()
+	cancel()
+
+	select {
+	case err := <-done:
+		s.NoError(err)
+		s.GreaterOrEqual(time.Since(begin), shutdownGrace-time.Second)
+	case <-time.After(shutdownGrace + 3*time.Second):
+		s.Fail("shutdown blocked beyond grace period")
+	}
+}
+
+func (s *ServeTestSuite) TestServeErrorIsReturned() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	s.Require().NoError(ln.Close())
+	s.Error(serveHTTP(context.Background(), ln, http.NewServeMux()))
+}
+
+func (s *ServeTestSuite) TestRunHTTPServerRejectsExposedBindWithoutToken() {
+	probe, err := net.Listen("tcp", "0.0.0.0:0")
+	s.Require().NoError(err)
+	addr := probe.Addr().String()
+	s.Require().NoError(probe.Close())
+
+	err = runHTTPServer(context.Background(), httpConfig{Listen: addr, SessionTimeout: time.Minute}, k8stools.Options{})
+	s.Require().Error(err)
+	s.Contains(err.Error(), "--auth-token")
+
+	ln, err := net.Listen("tcp", addr)
+	s.Require().NoError(err, "nothing may be bound after validation failure")
+	s.NoError(ln.Close())
+}
+
+func (s *ServeTestSuite) TestRunHTTPServerBindFailure() {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	defer busy.Close()
+	addr := busy.Addr().String()
+
+	err = runHTTPServer(context.Background(), httpConfig{Listen: addr, SessionTimeout: time.Minute}, k8stools.Options{})
+	s.Require().Error(err)
+	s.Contains(err.Error(), addr)
+}
+
+func (s *ServeTestSuite) TestRunHTTPServerServesAndStopsOnCancel() {
+	addrs := make(chan string, 1)
+	orig := listenTCP
+	listenTCP = func(address string) (net.Listener, error) {
+		ln, err := orig(address)
+		if err == nil {
+			addrs <- ln.Addr().String()
+		}
+		return ln, err
+	}
+	s.T().Cleanup(func() { listenTCP = orig })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- runHTTPServer(ctx, httpConfig{Listen: "127.0.0.1:0", Token: testToken, SessionTimeout: time.Minute}, k8stools.Options{})
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrs:
+	case <-time.After(5 * time.Second):
+		s.FailNow("server did not bind")
+	}
+	resp, err := http.Get("http://" + addr + "/healthz")
+	s.Require().NoError(err)
+	_ = resp.Body.Close()
+	s.Equal(http.StatusOK, resp.StatusCode)
+
+	cancel()
+	select {
+	case err := <-done:
+		s.NoError(err)
+	case <-time.After(10 * time.Second):
+		s.FailNow("server did not stop")
+	}
+}

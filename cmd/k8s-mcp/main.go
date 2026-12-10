@@ -1,4 +1,5 @@
-// Command k8s-mcp is a read-only Kubernetes MCP server served over stdio.
+// Command k8s-mcp is a read-only Kubernetes MCP server served over stdio or
+// Streamable HTTP.
 package main
 
 import (
@@ -31,6 +32,9 @@ const (
 	keyDefaultTailLines  = "app.default-tail-lines"
 	keyMaxLogBytes       = "app.max-log-bytes"
 	keyMaxOutputBytes    = "app.max-output-bytes"
+	keyTransport         = "app.transport"
+	keyListen            = "app.listen"
+	keyAuthToken         = "app.auth-token"
 )
 
 // splitList flattens repeated and comma-separated values into a single list,
@@ -127,8 +131,8 @@ func redirectKlog(w io.Writer) {
 }
 
 // runK8sServer is the krait run function: it builds Options from flags,
-// redirects klog to stderr and runs the server over stdio until SIGINT or
-// SIGTERM cancels the context.
+// redirects klog to stderr and serves over the selected transport (stdio or
+// Streamable HTTP) until SIGINT or SIGTERM cancels the context.
 func runK8sServer(args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(args, " "))
@@ -143,15 +147,35 @@ func runK8sServer(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := runtime.Run(ctx, common.MCP_K8s, opts); err != nil {
+	if err := serveTransport(ctx, opts); err != nil {
 		return fmt.Errorf("error running k8s server: %w", err)
 	}
 	return nil
 }
 
+// runStdio runs the registered server over stdio; a variable so tests can
+// observe the stdio dispatch.
+var runStdio = runtime.Run
+
+// serveTransport runs the server over the transport selected by --transport.
+func serveTransport(ctx context.Context, opts k8stools.Options) error {
+	transport, err := parseTransport(krait.GetString(keyTransport))
+	if err != nil {
+		return err
+	}
+	if transport == transportHTTP {
+		cfg, err := httpConfigFromFlags()
+		if err != nil {
+			return err
+		}
+		return runHTTPServer(ctx, cfg, opts)
+	}
+	return runStdio(ctx, common.MCP_K8s, opts)
+}
+
 // newApp declares the command line for k8s-mcp with the given run function.
 func newApp(run func([]string) error) *krait.Command {
-	return krait.App(common.MCP_K8s, "Kubernetes MCP Server", "A read-only MCP server (stdio) that inspects Kubernetes clusters using the caller's kubeconfig.").
+	return krait.App(common.MCP_K8s, "Kubernetes MCP Server", "A read-only MCP server (stdio or Streamable HTTP) that inspects Kubernetes clusters using the caller's kubeconfig.").
 		WithString(keyKubeconfig, "Path to kubeconfig (default: KUBECONFIG or ~/.kube/config)", "kubeconfig", "").
 		WithString(keyContext, "Initial kubeconfig context (default: current-context)", "context", "K8S_CONTEXT", "").
 		WithStringSlice(keyAllowedContexts, "Restrict context switching to these contexts (repeatable, comma-separated)", "allowed-contexts", "K8S_ALLOWED_CONTEXTS").
@@ -162,6 +186,9 @@ func newApp(run func([]string) error) *krait.Command {
 		WithString(keyDefaultTailLines, "Log lines returned when tail_lines is omitted, positive integer (default 200)", "default-tail-lines", "").
 		WithString(keyMaxLogBytes, "Log output cap, positive integer bytes (default 262144)", "max-log-bytes", "").
 		WithString(keyMaxOutputBytes, "Non-log output cap, positive integer bytes (default 262144)", "max-output-bytes", "").
+		WithString(keyTransport, "Transport: stdio or http", "transport", "K8S_TRANSPORT", transportStdio).
+		WithString(keyListen, "HTTP bind address, HTTP mode only (default 127.0.0.1:8080); non-loopback addresses require --auth-token", "listen", "K8S_LISTEN").
+		WithString(keyAuthToken, "Bearer token for HTTP mode; prefer K8S_AUTH_TOKEN, command-line values are visible in the process list", "auth-token", "K8S_AUTH_TOKEN").
 		WithRun(run)
 }
 
