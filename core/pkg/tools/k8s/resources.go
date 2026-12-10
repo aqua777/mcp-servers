@@ -45,19 +45,22 @@ func toAPIError(ci ContextInfo, err error, verb, resource, namespace string) err
 }
 
 // toObjectError is toAPIError for a request that names one object. A NotFound
-// whose message does not mention the object is rewritten so it does.
+// whose message does not mention the object is rewritten so it does, and one
+// that does not mention the namespace gets it appended.
 func toObjectError(ci ContextInfo, err error, verb, resource, namespace, name string) error {
 	out := toAPIError(ci, err, verb, resource, namespace)
 	var apiErr *APIError
-	if name != "" && errors.As(out, &apiErr) && apiErr.Reason == "NotFound" && !strings.Contains(apiErr.Message, name) {
-		fixed := *apiErr
-		fixed.Message = fmt.Sprintf("%s %q not found", resource, name)
-		if namespace != "" {
-			fixed.Message += fmt.Sprintf(" in namespace %q", namespace)
-		}
-		return &fixed
+	if name == "" || !errors.As(out, &apiErr) || apiErr.Reason != "NotFound" {
+		return out
 	}
-	return out
+	fixed := *apiErr
+	if !strings.Contains(fixed.Message, name) {
+		fixed.Message = fmt.Sprintf("%s %q not found", resource, name)
+	}
+	if inNamespace := fmt.Sprintf("namespace %q", namespace); namespace != "" && !strings.Contains(fixed.Message, inNamespace) {
+		fixed.Message += " in " + inNamespace
+	}
+	return &fixed
 }
 
 // resolveNamespace returns the namespace a request targets: "" for

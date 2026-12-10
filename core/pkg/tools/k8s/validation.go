@@ -297,6 +297,9 @@ func validateLogsArgs(a logsArgs) error {
 	if a.TailLines < 0 {
 		return fmt.Errorf("argument %q must not be negative, got %d", "tail_lines", a.TailLines)
 	}
+	if a.MaxLineBytes < 0 {
+		return fmt.Errorf("argument %q must not be negative, got %d", "max_line_bytes", a.MaxLineBytes)
+	}
 	if a.MaxPods < 0 || a.MaxPods > maxLogPods {
 		return fmt.Errorf("argument %q must be between 0 and %d, got %d", "max_pods", maxLogPods, a.MaxPods)
 	}

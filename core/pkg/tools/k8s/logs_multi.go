@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
@@ -27,6 +28,8 @@ const (
 	grepScanLines = 5000
 	// minSectionBytes is the smallest byte budget of one section.
 	minSectionBytes = 4096
+	// defaultMaxLineBytes is the longest log line returned when max_line_bytes is 0.
+	defaultMaxLineBytes = 400
 )
 
 // logsArgs are the k8s_get_logs tool arguments.
@@ -43,6 +46,7 @@ type logsArgs struct {
 	Since         string `json:"since"`
 	Timestamps    bool   `json:"timestamps"`
 	Grep          string `json:"grep"`
+	MaxLineBytes  int    `json:"max_line_bytes"`
 	IgnoreCase    bool   `json:"ignore_case"`
 	Invert        bool   `json:"invert"`
 	Format        string `json:"format"`
@@ -94,6 +98,26 @@ func logFilter(text string, re *regexp.Regexp, invert bool, keep int64) (kept st
 		out = out[int64(len(out))-keep:]
 	}
 	return strings.Join(out, ""), matched, scanned
+}
+
+// truncateLines shortens every line of text longer than limit bytes to limit
+// bytes (cut on a UTF-8 boundary) and appends "…[+N B]" where N is the number
+// of bytes removed. Lines within the limit are unchanged. limit must be positive.
+func truncateLines(text string, limit int) string {
+	var b strings.Builder
+	for _, l := range strings.SplitAfter(text, "\n") {
+		body := strings.TrimRight(l, "\r\n")
+		if len(body) <= limit {
+			b.WriteString(l)
+			continue
+		}
+		cut := limit
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		fmt.Fprintf(&b, "%s…[+%d B]%s", body[:cut], len(body)-cut, l[len(body):])
+	}
+	return b.String()
 }
 
 // logTarget is one pod container to read; an empty Container lets the cluster
@@ -312,7 +336,8 @@ func logsTool() *mcp.Tool {
 		Name: ToolGetLogs,
 		Description: "Reads the newest log lines (never follows). Select targets with exactly one of pod, workload (kind/name, e.g. deployment/web) or label_selector; " +
 			"workloads and selectors read up to max_pods pods, unhealthy ones first. Use all_containers=true for every container of the pod(s). " +
-			"previous=true reads the last crashed instance. grep filters lines server-side (RE2) and keeps the newest matches among the newest 5000 lines.",
+			"previous=true reads the last crashed instance. grep filters lines server-side (RE2) and keeps the newest matches among the newest 5000 lines. " +
+			"Lines longer than max_line_bytes (default 400) are cut and marked; raise it to read whole lines.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -329,6 +354,7 @@ func logsTool() *mcp.Tool {
 				"since":          map[string]any{"type": "string", "description": "Only logs newer than a duration (90s, 5m) or an RFC 3339 timestamp"},
 				"timestamps":     map[string]any{"type": "boolean", "description": "Prefix each line with its timestamp"},
 				"grep":           map[string]any{"type": "string", "description": "Keep only lines matching this RE2 regular expression"},
+				"max_line_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Longest line returned in bytes; longer lines are cut and marked with the bytes removed. Default 400; grep still matches the whole line"},
 				"ignore_case":    map[string]any{"type": "boolean", "description": "Case-insensitive grep"},
 				"invert":         map[string]any{"type": "boolean", "description": "Keep lines that do not match grep"},
 				"format":         formatProperty(),
@@ -375,6 +401,10 @@ func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest
 		re, _ = compileGrep(args.Grep, args.IgnoreCase) // validated by validateLogsArgs
 		lreq.TailLines = max(keep, grepScanLines)
 	}
+	lineLimit := args.MaxLineBytes
+	if lineLimit == 0 {
+		lineLimit = defaultMaxLineBytes
+	}
 	budget := ks.maxLogBytes
 	if multi {
 		budget = max(ks.maxLogBytes/len(targets), minSectionBytes)
@@ -395,6 +425,7 @@ func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest
 		if re != nil {
 			sec.Text, sec.Matched, sec.Scanned = logFilter(res.Text, re, args.Invert, keep)
 		}
+		sec.Text = truncateLines(sec.Text, lineLimit)
 		if multi {
 			text, omitted := truncateLogTail(sec.Text, budget)
 			sec.Text, sec.Truncated, sec.OmittedBytes = text, sec.Truncated || omitted > 0, sec.OmittedBytes+omitted
@@ -409,7 +440,7 @@ func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest
 	if !multi {
 		sec := sections[0]
 		text := renderLogs(LogResult{Container: sec.Container, Text: sec.Text, Truncated: sec.Truncated, OmittedBytes: sec.OmittedBytes,
-			Restarts: sec.Restarts, LastTermination: sec.LastTermination}, args.Previous, window)
+			Restarts: sec.Restarts, LastTermination: sec.LastTermination}, args.Previous, re != nil, window)
 		if re != nil {
 			text = fmt.Sprintf("[grep: %d of %d scanned lines matched]\n%s", sec.Matched, sec.Scanned, text)
 		}
@@ -421,7 +452,7 @@ func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest
 		}
 		return out, nil
 	}
-	out, err := ks.fmt.okLimit(format, cur, ns, renderSections(sections, notes, args, window), logsData{Sections: sections, Notes: notes}, noLimit)
+	out, err := ks.fmt.okLimit(format, cur, ns, renderSections(sections, notes, args, re != nil, window), logsData{Sections: sections, Notes: notes}, noLimit)
 	if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
@@ -429,12 +460,12 @@ func (ks *k8sServer) handleGetLogs(ctx context.Context, req *mcp.CallToolRequest
 }
 
 // renderSections renders multi-container output as labelled sections.
-func renderSections(sections []logSection, notes []string, args logsArgs, window string) string {
+func renderSections(sections []logSection, notes []string, args logsArgs, grepped bool, window string) string {
 	blocks := make([]string, 0, len(sections)+1)
 	for _, sec := range sections {
 		var b strings.Builder
 		fmt.Fprintf(&b, "==> %s/%s <==", sec.Pod, sec.Container)
-		if args.Grep != "" && sec.Error == "" {
+		if grepped && sec.Error == "" {
 			fmt.Fprintf(&b, " [grep: %d of %d scanned lines matched]", sec.Matched, sec.Scanned)
 		}
 		b.WriteString("\n")
@@ -442,7 +473,7 @@ func renderSections(sections []logSection, notes []string, args logsArgs, window
 			b.WriteString("(error: " + sec.Error + ")")
 		} else {
 			b.WriteString(strings.TrimRight(renderLogs(LogResult{Container: sec.Container, Text: sec.Text, Truncated: sec.Truncated,
-				OmittedBytes: sec.OmittedBytes, Restarts: sec.Restarts, LastTermination: sec.LastTermination}, args.Previous, window), "\n"))
+				OmittedBytes: sec.OmittedBytes, Restarts: sec.Restarts, LastTermination: sec.LastTermination}, args.Previous, grepped, window), "\n"))
 		}
 		blocks = append(blocks, b.String())
 	}

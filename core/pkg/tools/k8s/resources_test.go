@@ -260,6 +260,7 @@ func (s *resourcesTestSuite) TestAPIErrors() {
 	s.Require().ErrorAs(err, &apiErr)
 	s.Equal("NotFound", apiErr.Reason)
 	s.Equal("get", apiErr.Verb)
+	s.Equal(`pods "missing" not found in namespace "prod"`, apiErr.Message, "the namespace is intentionally appended")
 
 	_, err = c.Object(ctx, GetRequest{Resource: podsRes, Namespace: "prod", Name: "missing"})
 	s.Require().ErrorAs(err, &apiErr)

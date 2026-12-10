@@ -538,7 +538,14 @@ func (s *compactTestSuite) TestToObjectErrorNamesTheObject() {
 
 	named := &APIError{Reason: "NotFound", Message: `pods "web-9" not found`}
 	s.Require().ErrorAs(toObjectError(ci, named, "get", "pods", "ns", "web-9"), &apiErr)
-	s.Equal(`pods "web-9" not found`, apiErr.Message, "an informative message is kept")
+	s.Equal(`pods "web-9" not found in namespace "ns"`, apiErr.Message, "the namespace is appended to a named message")
+
+	both := &APIError{Reason: "NotFound", Message: `pods "web-9" not found in namespace "ns"`}
+	s.Require().ErrorAs(toObjectError(ci, both, "get", "pods", "ns", "web-9"), &apiErr)
+	s.Equal(`pods "web-9" not found in namespace "ns"`, apiErr.Message, "the namespace is not duplicated")
+
+	s.Require().ErrorAs(toObjectError(ci, named, "get", "nodes", "", "web-9"), &apiErr)
+	s.Equal(`pods "web-9" not found`, apiErr.Message, "cluster-scoped messages are kept")
 
 	forbidden := &APIError{Reason: "Forbidden", Message: "no"}
 	s.Require().ErrorAs(toObjectError(ci, forbidden, "get", "pods", "ns", "web-9"), &apiErr)

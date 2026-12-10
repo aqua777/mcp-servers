@@ -79,6 +79,11 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 		s.Require().Contains(byName, name)
 	}
 	s.Len(byName, 9)
+	logs := byName[ToolGetLogs]
+	s.Contains(logs.Description, "max_line_bytes")
+	schema, err := json.Marshal(logs.InputSchema)
+	s.Require().NoError(err)
+	s.Contains(string(schema), "max_line_bytes")
 	for name, tl := range byName {
 		s.Require().NotNil(tl.Annotations, name)
 		if name == ToolUseContext {

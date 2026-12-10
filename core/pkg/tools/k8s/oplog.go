@@ -78,7 +78,7 @@ var loggedArgs = map[string][]loggedArg{
 		sameName(argString, "pod", "workload", "namespace", "container"),
 		sameName(argSelector, "label_selector"),
 		sameName(argBool, "all_containers", "previous", "timestamps"),
-		sameName(argInt, "tail_lines", "max_pods"),
+		sameName(argInt, "tail_lines", "max_pods", "max_line_bytes"),
 		sameName(argString, "since")),
 	ToolGetEvents: concatArgs(
 		sameName(argString, "namespace"),

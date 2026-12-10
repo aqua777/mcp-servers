@@ -260,7 +260,8 @@ func renderEvents(events []corev1.Event) string {
 // renderLogs renders one container's log text. A marker precedes it when older
 // output was dropped or when the container restarted (and the previous
 // instance was not requested); empty output is stated, with the window used.
-func renderLogs(r LogResult, previous bool, window string) string {
+// With grepped set, the truncation marker says only the newest lines were scanned.
+func renderLogs(r LogResult, previous, grepped bool, window string) string {
 	var parts []string
 	if r.Restarts > 0 && !previous {
 		note := fmt.Sprintf("[container restarted %d times", r.Restarts)
@@ -270,7 +271,11 @@ func renderLogs(r LogResult, previous bool, window string) string {
 		parts = append(parts, note+"; use previous=true for the earlier instance]")
 	}
 	if r.Truncated {
-		parts = append(parts, fmt.Sprintf("[truncated: %d bytes of older log output omitted]", r.OmittedBytes))
+		marker := "[truncated: %d bytes of older log output omitted]"
+		if grepped {
+			marker = "[grep scanned only the newest lines; %d bytes of older output not scanned]"
+		}
+		parts = append(parts, fmt.Sprintf(marker, r.OmittedBytes))
 	}
 	if r.Text == "" {
 		parts = append(parts, "(no log output "+window+")")

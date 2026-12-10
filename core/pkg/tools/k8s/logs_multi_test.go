@@ -382,10 +382,84 @@ func (s *logsMultiTestSuite) TestUnhealthyFirstAndRestartHistory() {
 }
 
 func (s *logsMultiTestSuite) TestRenderLogsVariants() {
-	s.Equal("text", renderLogs(LogResult{Text: "text"}, false, "w"))
-	s.Equal("(no log output w)", renderLogs(LogResult{}, false, "w"))
-	out := renderLogs(LogResult{Text: "t", Restarts: 1}, false, "w")
+	s.Equal("text", renderLogs(LogResult{Text: "text"}, false, false, "w"))
+	s.Equal("(no log output w)", renderLogs(LogResult{}, false, false, "w"))
+	out := renderLogs(LogResult{Text: "t", Restarts: 1}, false, false, "w")
 	s.Equal("[container restarted 1 times; use previous=true for the earlier instance]\nt", out)
-	out = renderLogs(LogResult{Text: "t", Truncated: true, OmittedBytes: 5}, false, "w")
+	out = renderLogs(LogResult{Text: "t", Truncated: true, OmittedBytes: 5}, false, false, "w")
 	s.Equal("[truncated: 5 bytes of older log output omitted]\nt", out)
+	out = renderLogs(LogResult{Text: "t", Truncated: true, OmittedBytes: 5}, false, true, "w")
+	s.Equal("[grep scanned only the newest lines; 5 bytes of older output not scanned]\nt", out)
+	out = renderLogs(LogResult{Text: "t"}, false, true, "w")
+	s.Equal("t", out, "no marker when nothing was dropped")
+}
+
+func (s *logsMultiTestSuite) TestTruncateLines() {
+	text := truncateLines("abcde\n", 4)
+	s.Equal("abcd…[+1 B]\n", text)
+	text = truncateLines("abcd\n", 4)
+	s.Equal("abcd\n", text)
+	text = truncateLines("ééé\r\n", 3)
+	s.Equal("é…[+4 B]\r\n", text, "a multibyte rune on the boundary is not split")
+	text = truncateLines("short\n"+strings.Repeat("x", 10)+"\nok\n"+strings.Repeat("y", 6), 5)
+	s.Equal("short\nxxxxx…[+5 B]\nok\nyyyyy…[+1 B]", text)
+	s.Equal(2, strings.Count(text, "…[+"), "only the long lines are marked")
+	text = truncateLines("", 5)
+	s.Empty(text)
+}
+
+func (s *logsMultiTestSuite) longLogRoutes() map[string]stubResponse {
+	long := strings.Repeat("a", 1500) + "NEEDLE" + strings.Repeat("b", 494)
+	return s.routes(fixturePod{name: "web-1", containers: []string{"app"}, ready: true, log: long + "\nshort\n"})
+}
+
+func (s *logsMultiTestSuite) TestMaxLineBytes() {
+	routes := s.longLogRoutes()
+	text, isErr, _ := s.call(Options{}, routes, map[string]any{"pod": "web-1"})
+	s.False(isErr, text)
+	s.Contains(text, strings.Repeat("a", 400)+"…[+1600 B]\nshort")
+	s.NotContains(text, "NEEDLE")
+
+	text, isErr, _ = s.call(Options{}, routes, map[string]any{"pod": "web-1", "max_line_bytes": 5000})
+	s.False(isErr, text)
+	s.Contains(text, "NEEDLE")
+	s.NotContains(text, "…[+")
+
+	text, isErr, _ = s.call(Options{}, routes, map[string]any{"pod": "web-1", "all_containers": true, "max_line_bytes": 10})
+	s.False(isErr, text)
+	s.Contains(text, "aaaaaaaaaa…[+1990 B]")
+
+	text, isErr, _ = s.call(Options{}, routes, map[string]any{"pod": "web-1", "max_line_bytes": -1})
+	s.True(isErr)
+	s.Contains(text, "max_line_bytes")
+	s.Contains(text, "must not be negative")
+}
+
+func (s *logsMultiTestSuite) TestGrepMatchesFullLineThenTruncates() {
+	text, isErr, _ := s.call(Options{}, s.longLogRoutes(), map[string]any{"pod": "web-1", "grep": "NEEDLE"})
+	s.False(isErr, text)
+	s.Contains(text, "[grep: 1 of 2 scanned lines matched]")
+	s.Contains(text, strings.Repeat("a", 400)+"…[+1600 B]")
+	s.NotContains(text, "short")
+}
+
+func (s *logsMultiTestSuite) TestGrepTruncationMarker() {
+	log := strings.Repeat("filler line of text\nERROR x\n", 60)
+	routes := s.routes(fixturePod{name: "web-1", containers: []string{"app"}, ready: true, log: log})
+	text, isErr, _ := s.call(Options{MaxLogBytes: 200}, routes, map[string]any{"pod": "web-1"})
+	s.False(isErr, text)
+	s.Contains(text, "[truncated: ")
+	text, isErr, _ = s.call(Options{MaxLogBytes: 200}, routes, map[string]any{"pod": "web-1", "grep": "ERROR", "all_containers": true})
+	s.False(isErr, text)
+	s.NotContains(text, "[truncated: ")
+	s.Contains(text, "[grep scanned only the newest lines; ")
+}
+
+func (s *logsMultiTestSuite) TestMissingPodNamesNamespace() {
+	routes := s.routes()
+	routes[podsListPath+"/ghost"] = stubResponse{Status: 404, Body: statusBody(404, "NotFound", `pods "ghost" not found`)}
+	text, isErr, _ := s.call(Options{}, routes, map[string]any{"pod": "ghost"})
+	s.True(isErr)
+	s.Contains(text, `pods "ghost" not found in namespace "default"`)
+	s.Equal(1, strings.Count(text, `namespace "default"`))
 }
