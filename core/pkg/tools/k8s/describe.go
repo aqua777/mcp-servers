@@ -81,6 +81,19 @@ func (ks *k8sServer) listItems(ctx context.Context, kind, ns string) ([]unstruct
 	return list.Items, nil
 }
 
+// collapseEmptyReplicaSets removes ReplicaSets that own no pods from nodes and
+// returns the remaining nodes with the number removed.
+func collapseEmptyReplicaSets(nodes []childNode) ([]childNode, int) {
+	kept := make([]childNode, 0, len(nodes))
+	for _, n := range nodes {
+		if n.Kind == "ReplicaSet" && len(n.Children) == 0 {
+			continue
+		}
+		kept = append(kept, n)
+	}
+	return kept, len(nodes) - len(kept)
+}
+
 // describeChildren returns the objects owned by obj, one level down for
 // Deployments (ReplicaSets and their Pods) and StatefulSets/DaemonSets (Pods).
 // Other kinds have no children.

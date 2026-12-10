@@ -188,3 +188,65 @@ func (s *describeTestSuite) TestChildKindMissingFromDiscovery() {
 	res := callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web"})
 	s.True(res.IsError)
 }
+
+func rsChildren(empty int, live ...string) []childNode {
+	var nodes []childNode
+	for i := 0; i < empty; i++ {
+		nodes = append(nodes, childNode{Kind: "ReplicaSet", Name: "old-" + string(rune('a'+i))})
+	}
+	for _, name := range live {
+		nodes = append(nodes, childNode{Kind: "ReplicaSet", Name: name, Children: []childNode{{Kind: "Pod", Name: name + "-1"}}})
+	}
+	return nodes
+}
+
+func (s *describeTestSuite) TestCollapseEmptyReplicaSets() {
+	kept, n := collapseEmptyReplicaSets(rsChildren(3, "live"))
+	s.Equal(3, n)
+	s.Equal(rsChildren(0, "live"), kept)
+
+	kept, n = collapseEmptyReplicaSets(rsChildren(0, "live"))
+	s.Equal(0, n)
+	s.Len(kept, 1)
+
+	kept, n = collapseEmptyReplicaSets(rsChildren(2))
+	s.Equal(2, n)
+	s.Empty(kept)
+
+	kept, n = collapseEmptyReplicaSets([]childNode{{Kind: "Pod", Name: "p"}})
+	s.Equal(0, n)
+	s.Len(kept, 1)
+}
+
+func (s *describeTestSuite) TestRenderDescribeSummarisesEmptyReplicaSets() {
+	out := renderDescribe("body", nil, rsChildren(3, "live"))
+	s.Contains(out, "Children:\n  ReplicaSet/live\n    Pod/live-1\n  +3 ReplicaSets with no pods")
+	s.NotContains(out, "old-a")
+
+	s.NotContains(renderDescribe("body", nil, rsChildren(0, "live")), "with no pods")
+
+	only := renderDescribe("body", nil, rsChildren(2))
+	s.Contains(only, "Children:\n  +2 ReplicaSets with no pods")
+	s.NotContains(only, "ReplicaSet/")
+}
+
+func (s *describeTestSuite) TestEmptyReplicaSetsCollapseOnlyInText() {
+	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{
+		"/apis/apps/v1/namespaces/default/deployments/web": {Body: jsonBody(s.T(), objDoc("Deployment", "web", "d1", ""))},
+		"/apis/apps/v1/namespaces/default/replicasets": listBody(s.T(), "ReplicaSetList",
+			objDoc("ReplicaSet", "web-old1", "rs1", "d1"),
+			objDoc("ReplicaSet", "web-old2", "rs2", "d1"),
+			objDoc("ReplicaSet", "web-live", "rs3", "d1")),
+		"/api/v1/namespaces/default/pods":   listBody(s.T(), "PodList", objDoc("Pod", "web-live-1", "p1", "rs3")),
+		"/api/v1/namespaces/default/events": eventListBody(s.T()),
+	})
+	text := resultText(callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web"}))
+	s.Contains(text, "ReplicaSet/web-live\n    Pod/web-live-1\n  +2 ReplicaSets with no pods")
+	s.NotContains(text, "web-old1")
+
+	var env struct {
+		Data describeData `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(resultText(callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web", "format": "json"}))), &env))
+	s.Len(env.Data.Children, 3)
+}

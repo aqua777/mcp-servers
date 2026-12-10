@@ -74,6 +74,17 @@ func commonDomainSuffix(cells []string) string {
 	return suffix[i:]
 }
 
+// shortNodeName drops the domain of a cloud-internal node name
+// (ip-10-5-1-2.us-west-2.compute.internal becomes ip-10-5-1-2). Other names,
+// including IP addresses and public domains, are returned unchanged.
+func shortNodeName(name string) string {
+	short, _, found := strings.Cut(name, ".")
+	if !found || short == "" || !strings.HasSuffix(name, ".internal") {
+		return name
+	}
+	return short
+}
+
 // compactTable selects the columns shown for a Table and returns the rows. In
 // summary mode only priority-0 columns are shown (kubectl's default); in wide
 // mode all columns are. Columns whose every cell is "<none>" are dropped in
@@ -424,7 +435,7 @@ func renderPodSummary(pod *corev1.Pod) string {
 	}
 	lines := []string{
 		fmt.Sprintf("Pod %s/%s", pod.Namespace, pod.Name),
-		fmt.Sprintf("Owner: %s  Node: %s  IP: %s  QoS: %s  Created: %s", owner, pod.Spec.NodeName, pod.Status.PodIP, pod.Status.QOSClass, ts(pod.CreationTimestamp.Time)),
+		fmt.Sprintf("Owner: %s  Node: %s  IP: %s  QoS: %s  Created: %s", owner, shortNodeName(pod.Spec.NodeName), pod.Status.PodIP, pod.Status.QOSClass, ts(pod.CreationTimestamp.Time)),
 		fmt.Sprintf("Phase: %s  Conditions: %s", pod.Status.Phase, strings.Join(conds, " ")),
 	}
 	for _, c := range pod.Status.Conditions {

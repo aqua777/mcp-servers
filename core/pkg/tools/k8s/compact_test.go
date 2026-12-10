@@ -700,3 +700,42 @@ func (s *compactTestSuite) TestSummarizeObjectDispatchesWorkloads() {
 		s.Contains(summarizeObject(bad), "# summary view:", kind+" falls back to YAML")
 	}
 }
+
+func (s *compactTestSuite) TestShortNodeName() {
+	for in, want := range map[string]string{
+		"ip-10-5-1-2.us-west-2.compute.internal": "ip-10-5-1-2",
+		"node1.example.com":                      "node1.example.com",
+		"10.0.0.1":                               "10.0.0.1",
+		"":                                       "",
+		".internal":                              ".internal",
+	} {
+		s.Equal(want, shortNodeName(in), in)
+	}
+}
+
+func (s *compactTestSuite) TestPodSummaryUsesShortNodeNameAndWideTableKeepsFull() {
+	const full = "ip-10-5-1-2.us-west-2.compute.internal"
+	pod := s.pod()
+	pod.Spec.NodeName = full
+	out := renderPodSummary(pod)
+	s.Contains(out, "Node: ip-10-5-1-2  IP:")
+	s.NotContains(out, full)
+
+	table := &Table{
+		Columns: []TableColumn{{Name: "Name"}, {Name: "Node", Priority: 1}},
+		Rows:    []TableRow{{Cells: []any{"web-1", full}}},
+	}
+	rows, _ := compactTable(table, true)
+	s.Equal([][]string{{"NAME", "NODE"}, {"web-1", full}}, rows)
+}
+
+func (s *compactTestSuite) TestConditionLinesShowRolloutReasonOnly() {
+	rolling := conditionLines([]condition{{"Available", "True", "", ""}, {"Progressing", "True", "ReplicaSetUpdated", "rs is progressing"}})
+	s.Equal([]string{"Conditions: Available=True Progressing=True", "  Progressing: ReplicaSetUpdated rs is progressing"}, rolling)
+
+	settled := conditionLines([]condition{{"Progressing", "True", "NewReplicaSetAvailable", "rs has successfully progressed"}})
+	s.Equal([]string{"Conditions: Progressing=True"}, settled)
+
+	failing := conditionLines([]condition{{"Available", "False", "MinimumReplicasUnavailable", "not enough"}})
+	s.Equal("  abnormal Available: MinimumReplicasUnavailable not enough", failing[1])
+}

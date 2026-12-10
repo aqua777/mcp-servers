@@ -28,7 +28,17 @@ func (c condition) abnormal() bool {
 	return c.Status != "True"
 }
 
-// conditionLines renders all conditions on one line and expands abnormal ones.
+// settledReason is the Progressing reason of a finished rollout; it carries no news.
+const settledReason = "NewReplicaSetAvailable"
+
+// rollingProgress reports whether c is a Progressing=True condition whose
+// reason says a rollout is still under way.
+func (c condition) rollingProgress() bool {
+	return c.Type == "Progressing" && c.Status == "True" && c.Reason != "" && c.Reason != settledReason
+}
+
+// conditionLines renders all conditions on one line and expands abnormal ones
+// and rollouts in progress.
 func conditionLines(conds []condition) []string {
 	if len(conds) == 0 {
 		return []string{"Conditions: none"}
@@ -39,8 +49,11 @@ func conditionLines(conds []condition) []string {
 	}
 	lines := []string{"Conditions: " + strings.Join(parts, " ")}
 	for _, c := range conds {
-		if c.abnormal() {
+		switch {
+		case c.abnormal():
 			lines = append(lines, fmt.Sprintf("  abnormal %s: %s %s", c.Type, c.Reason, c.Message))
+		case c.rollingProgress():
+			lines = append(lines, fmt.Sprintf("  %s: %s %s", c.Type, c.Reason, c.Message))
 		}
 	}
 	return lines

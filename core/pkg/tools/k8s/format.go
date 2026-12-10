@@ -327,10 +327,16 @@ func renderChildren(nodes []childNode, depth int) []string {
 }
 
 // renderDescribe joins the object body, events and (when present) children.
+// ReplicaSets without pods are summarised in one line.
 func renderDescribe(object string, events []corev1.Event, children []childNode) string {
 	text := object + "\n\nEvents:\n" + renderDescribeEvents(events)
-	if len(children) == 0 {
+	children, empty := collapseEmptyReplicaSets(children)
+	lines := renderChildren(children, 1)
+	if empty > 0 {
+		lines = append(lines, fmt.Sprintf("  +%d ReplicaSets with no pods", empty))
+	}
+	if len(lines) == 0 {
 		return text
 	}
-	return text + "\n\nChildren:\n" + strings.Join(renderChildren(children, 1), "\n")
+	return text + "\n\nChildren:\n" + strings.Join(lines, "\n")
 }
