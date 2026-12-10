@@ -439,6 +439,48 @@ func (s *logsMultiTestSuite) TestMaxLineBytes() {
 	s.Contains(text, "InvalidArgument: argument \"max_line_bytes\" must be -1 or greater")
 }
 
+func (s *logsMultiTestSuite) TestLineLimit() {
+	for _, c := range []struct{ max, containers, want int }{
+		{0, 1, 400}, {0, 2, 240}, {0, 5, 240}, {-1, 3, -1}, {100, 3, 100}, {100, 1, 100},
+	} {
+		s.Equal(c.want, lineLimit(c.max, c.containers), "max=%d containers=%d", c.max, c.containers)
+	}
+}
+
+func (s *logsMultiTestSuite) TestMultiContainerLineLimit() {
+	line := strings.Repeat("j", 330)
+	one := s.routes(fixturePod{name: "web-1", containers: []string{"app"}, ready: true, log: line + "\n"})
+	text, isErr, _ := s.call(Options{}, one, map[string]any{"pod": "web-1"})
+	s.False(isErr, text)
+	s.Contains(text, line+"\n")
+	s.NotContains(text, "…[+")
+
+	text, isErr, _ = s.call(Options{}, one, map[string]any{"pod": "web-1", "all_containers": true})
+	s.False(isErr, text)
+	s.Contains(text, line, "all_containers on a one-container pod keeps 400")
+	s.NotContains(text, "…[+")
+
+	two := s.routes(
+		fixturePod{name: "web-1", containers: []string{"app"}, ready: true, log: line + "\n"},
+		fixturePod{name: "web-2", containers: []string{"app"}, ready: true, log: line + "\n"})
+	two["/apis/apps/v1/namespaces/default/deployments/web"] = stubResponse{Body: jsonBody(s.T(), map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "web", "namespace": "default"},
+		"spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]any{"app": "web"}}},
+	})}
+	text, isErr, _ = s.call(Options{}, two, map[string]any{"workload": "deployment/web"})
+	s.False(isErr, text)
+	s.Equal(2, strings.Count(text, strings.Repeat("j", 240)+"…[+90 B]"))
+
+	text, isErr, _ = s.call(Options{}, two, map[string]any{"workload": "deployment/web", "max_line_bytes": 400})
+	s.False(isErr, text)
+	s.NotContains(text, "…[+", "an explicit limit overrides the multi-container default")
+
+	text, isErr, _ = s.call(Options{}, two, map[string]any{"workload": "deployment/web", "grep": strings.Repeat("j", 300)})
+	s.False(isErr, text)
+	s.Contains(text, "[grep: 1 of 1 scanned lines matched]")
+	s.Contains(text, strings.Repeat("j", 240)+"…[+90 B]")
+}
+
 func (s *logsMultiTestSuite) TestInvalidSinceIsInvalidArgument() {
 	text, isErr, _ := s.call(Options{}, s.longLogRoutes(), map[string]any{"pod": "web-1", "since": "yesterday"})
 	s.True(isErr)
@@ -456,6 +498,9 @@ func (s *logsMultiTestSuite) TestMaxLineBytesSchema() {
 	s.Equal(noLineLimit, prop["minimum"])
 	s.Contains(prop["description"], "-1")
 	s.Contains(logsTool().Description, "-1")
+	s.Contains(prop["description"], "400")
+	s.Contains(prop["description"], "240")
+	s.Contains(logsTool().Description, "240")
 }
 
 func (s *logsMultiTestSuite) TestGrepMatchesFullLineThenTruncates() {
