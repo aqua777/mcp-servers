@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -245,4 +246,109 @@ func (s *capacityTestSuite) TestListTypedErrors() {
 
 func (s *capacityTestSuite) TestUsageNoteIsOneLine() {
 	s.Equal("note: percentages unavailable, could not read pods: a b c", usageNote("pods", errors.New("a\nb  c")))
+}
+
+// nodePod builds a pod with one container requesting cpu and memory.
+func nodePod(namespace, name, cpu, mem string, ready bool, restarts int32) corev1.Pod {
+	status := corev1.ConditionFalse
+	if ready {
+		status = corev1.ConditionTrue
+	}
+	pod := corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{ctr("c", rl(cpu, mem), rl(cpu, mem))}}}
+	pod.Namespace, pod.Name = namespace, name
+	pod.Status = corev1.PodStatus{
+		Phase:             corev1.PodRunning,
+		Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: status}},
+		ContainerStatuses: []corev1.ContainerStatus{{RestartCount: restarts}, {RestartCount: 1}},
+	}
+	return pod
+}
+
+func testNode() *corev1.Node {
+	node := &corev1.Node{}
+	node.Name = "node-1"
+	node.Status.Allocatable = corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), corev1.ResourcePods: resource.MustParse("58"),
+	}
+	return node
+}
+
+func (s *capacityTestSuite) TestNodeAllocationSumsPods() {
+	pods := []corev1.Pod{nodePod("a", "p1", "1", "1Gi", true, 0), nodePod("b", "p2", "500m", "512Mi", true, 0)}
+	a := nodeAllocation(testNode(), pods)
+	s.Equal(resourceTotals{CPUMilli: 1500, MemoryBytes: 1536 << 20}, a.Requests)
+	s.Equal(resourceTotals{CPUMilli: 1500, MemoryBytes: 1536 << 20}, a.Limits)
+	s.Equal(resourceTotals{CPUMilli: 4000, MemoryBytes: 8 << 30}, a.Allocatable)
+	s.Equal(2, a.Pods)
+	s.Equal(int64(58), a.PodCapacity)
+	s.Equal(allocation{Allocatable: a.Allocatable, PodCapacity: 58}, nodeAllocation(testNode(), nil))
+}
+
+func (s *capacityTestSuite) TestRenderAllocation() {
+	a := allocation{
+		Requests:    resourceTotals{CPUMilli: 2000, MemoryBytes: 4 << 30},
+		Limits:      resourceTotals{CPUMilli: 5000, MemoryBytes: 4 << 30},
+		Allocatable: resourceTotals{CPUMilli: 4000, MemoryBytes: 8 << 30},
+		Pods:        23, PodCapacity: 58,
+	}
+	s.Equal([]string{
+		"Allocated:",
+		"  cpu requests 2000m/4000m (50%) limits 5000m (125%)",
+		"  memory requests 4096Mi/8192Mi (50%) limits 4096Mi (50%)",
+		"  pods 23/58",
+	}, renderAllocation(a))
+	s.Equal([]string{
+		"Allocated:",
+		"  cpu requests 0m/- (-) limits 0m (-)",
+		"  memory requests 0Mi/- (-) limits 0Mi (-)",
+		"  pods 0/0",
+	}, renderAllocation(allocation{}))
+}
+
+func (s *capacityTestSuite) manyPods(n int) []corev1.Pod {
+	pods := make([]corev1.Pod, n)
+	for i := range pods {
+		pods[i] = nodePod("ns", fmt.Sprintf("p%02d", i), "100m", fmt.Sprintf("%dMi", 100+i), true, 0)
+	}
+	return pods
+}
+
+func (s *capacityTestSuite) TestRenderNodePodsOrderAndMarks() {
+	pods := []corev1.Pod{
+		nodePod("b", "same", "100m", "64Mi", true, 0),
+		nodePod("a", "same", "100m", "64Mi", true, 0),
+		nodePod("a", "big", "250m", "1Gi", false, 2),
+	}
+	lines := renderNodePods("node-1", pods, defaultNodePods)
+	s.Equal([]string{
+		"Pods on node (3):",
+		"  a/big  cpu 250m  mem 1024Mi  restarts 3  Running not ready",
+		"  a/same  cpu 100m  mem 64Mi  restarts 1  Running",
+		"  b/same  cpu 100m  mem 64Mi  restarts 1  Running",
+	}, lines)
+}
+
+func (s *capacityTestSuite) TestRenderNodePodsLimits() {
+	pods := s.manyPods(20)
+	lines := renderNodePods("node-1", pods, 15)
+	s.Len(lines, 17)
+	s.Contains(lines[1], "ns/p19")
+	s.Equal("  +5 more; k8s_get_resources kind=pods all_namespaces=true field_selector=spec.nodeName=node-1", lines[16])
+	s.Len(renderNodePods("node-1", pods, 2), 4)
+	all := renderNodePods("node-1", pods, noNodePodsLimit)
+	s.Len(all, 21)
+	s.NotContains(all[20], "more")
+	s.Len(renderNodePods("node-1", pods, 20), 21)
+}
+
+func (s *capacityTestSuite) TestRenderNodePodsEmpty() {
+	s.Equal([]string{"Pods on node: none"}, renderNodePods("node-1", nil, 15))
+}
+
+func (s *capacityTestSuite) TestPodReadyWithoutCondition() {
+	s.False(podReady(&corev1.Pod{}))
+}
+
+func (s *capacityTestSuite) TestNodePodsNoteIsOneLine() {
+	s.Equal("note: allocation and pods on node unavailable, could not read pods: a b", nodePodsNote(errors.New("a\nb")))
 }

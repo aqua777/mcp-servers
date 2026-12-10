@@ -2,9 +2,13 @@ package k8s
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // childNode is one owned object, with the objects it owns in turn.
@@ -19,6 +23,8 @@ type describeData struct {
 	Object   map[string]any `json:"object"`
 	Events   []eventEntry   `json:"events"`
 	Children []childNode    `json:"children,omitempty"`
+	// Allocation is set for Nodes in summary output when their pods were read.
+	Allocation *allocation `json:"allocation,omitempty"`
 }
 
 // describeArgs are the k8s_describe tool arguments.
@@ -28,6 +34,9 @@ type describeArgs struct {
 	Namespace string `json:"namespace"`
 	Output    string `json:"output"`
 	Format    string `json:"format"`
+	// NodePods caps the pods listed for a Node: 0 = defaultNodePods,
+	// noNodePodsLimit = all. Other kinds ignore it.
+	NodePods int `json:"node_pods"`
 }
 
 // resolveObjectRequest resolves kind and returns the request for the named
@@ -125,6 +134,23 @@ func (ks *k8sServer) describeChildren(ctx context.Context, obj *unstructured.Uns
 	return nil, nil
 }
 
+// nodeSections reads the non-terminated pods on the node and returns the
+// allocation with the Allocated and Pods sections. When the pods cannot be
+// read it returns a nil allocation and a single note line instead.
+func (ks *k8sServer) nodeSections(ctx context.Context, node *corev1.Node, limit int) (*allocation, []string) {
+	pods, err := listTyped[corev1.Pod](ctx, ks.cluster, "pods", GetRequest{
+		AllNamespaces: true, FieldSelector: fmt.Sprintf(nodePodsFieldSelector, node.Name),
+	})
+	if err != nil {
+		return nil, []string{nodePodsNote(err)}
+	}
+	if limit == 0 {
+		limit = defaultNodePods
+	}
+	a := nodeAllocation(node, pods)
+	return &a, append(renderAllocation(a), renderNodePods(node.Name, pods, limit)...)
+}
+
 // describeTool describes k8s_describe.
 func describeTool() *mcp.Tool {
 	return &mcp.Tool{
@@ -139,6 +165,7 @@ func describeTool() *mcp.Tool {
 				"namespace": map[string]any{"type": "string", "description": "Namespace; defaults to the context namespace"},
 				"output":    map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (default) or full (complete object as YAML)"},
 				"format":    formatProperty(),
+				"node_pods": map[string]any{"type": "integer", "minimum": noNodePodsLimit, "description": "Kind Node only: pods listed under Pods on node; default 15 (largest memory request first), -1 lists all, N lists at most N. Ignored for other kinds"},
 			},
 			"required": []string{"kind", "name"},
 		},
@@ -151,10 +178,7 @@ func (ks *k8sServer) handleDescribe(ctx context.Context, req *mcp.CallToolReques
 	if err := decodeArgs(req.Params.Arguments, &args); err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
-	if err := validateObjectArgs(args.Kind, args.Name, args.Namespace); err != nil {
-		return ks.fmt.fail(cur, err), nil
-	}
-	if err := validateDescribeOutput(args.Output); err != nil {
+	if err := validateDescribeArgs(args); err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
 	format, err := ks.fmt.resolveFormat(args.Format)
@@ -184,5 +208,13 @@ func (ks *k8sServer) handleDescribe(ctx context.Context, req *mcp.CallToolReques
 		object, body = cleanForSummary(obj.Object), summarizeObject(obj.Object)
 	}
 	data := describeData{Object: object, Events: toEventEntries(events), Children: children}
+	if args.Output != outputFull && obj.GetKind() == "Node" && obj.GetAPIVersion() == "v1" {
+		var node corev1.Node
+		if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &node) == nil {
+			var lines []string
+			data.Allocation, lines = ks.nodeSections(ctx, &node, args.NodePods)
+			body += "\n" + strings.Join(lines, "\n")
+		}
+	}
 	return ks.respond(format, cur, ns, renderDescribe(body, events, children), data), nil
 }

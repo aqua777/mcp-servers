@@ -16,7 +16,14 @@ const (
 	defaultTopLimit = 25
 	// noTopLimit is the limit value that returns every row.
 	noTopLimit = -1
+	// defaultNodePods is the number of pods listed in a Node describe when node_pods is 0.
+	defaultNodePods = 15
+	// noNodePodsLimit is the node_pods value that lists every pod on the node.
+	noNodePodsLimit = -1
 )
+
+// nodePodsFieldSelector selects the non-terminated pods bound to a node.
+const nodePodsFieldSelector = "spec.nodeName=%s,status.phase!=Succeeded,status.phase!=Failed"
 
 // k8s_top sort orders.
 const (
@@ -298,4 +305,119 @@ func nodeSpecs(nodes []corev1.Node) map[string]*corev1.Node {
 // usageNote is the line that explains missing percentages.
 func usageNote(kind string, err error) string {
 	return "note: percentages unavailable, could not read " + kind + ": " + strings.Join(strings.Fields(err.Error()), " ")
+}
+
+// allocation is the sum of requests and limits of the non-terminated pods on a node.
+type allocation struct {
+	Requests    resourceTotals `json:"requests"`
+	Limits      resourceTotals `json:"limits"` // sums only containers with limits; informational
+	Allocatable resourceTotals `json:"allocatable"`
+	Pods        int            `json:"pods"`
+	PodCapacity int64          `json:"pod_capacity"`
+}
+
+// nodeAllocation sums podResources over pods (already filtered to
+// non-terminated pods on the node) against the node's allocatable.
+func nodeAllocation(node *corev1.Node, pods []corev1.Pod) allocation {
+	a := allocation{
+		Allocatable: totalsOf(node.Status.Allocatable),
+		Pods:        len(pods),
+		PodCapacity: node.Status.Allocatable.Pods().Value(),
+	}
+	for i := range pods {
+		req, lim := podResources(&pods[i])
+		a.Requests.CPUMilli += req.CPUMilli
+		a.Requests.MemoryBytes += req.MemoryBytes
+		a.Limits.CPUMilli += lim.CPUMilli
+		a.Limits.MemoryBytes += lim.MemoryBytes
+	}
+	return a
+}
+
+// allocationLine renders requests and limits of one resource against its allocatable.
+func allocationLine(name, unit string, req, lim, alloc int64, scale int64) string {
+	total := "-"
+	if alloc > 0 {
+		total = fmt.Sprintf("%d%s", alloc/scale, unit)
+	}
+	return fmt.Sprintf("  %s requests %d%s/%s (%s) limits %d%s (%s)",
+		name, req/scale, unit, total, percentCell(req, alloc), lim/scale, unit, percentCell(lim, alloc))
+}
+
+// renderAllocation renders the "Allocated:" lines for a node summary:
+// "cpu requests 5200m/7910m (66%) limits 9000m (114%)", memory likewise, and
+// "pods 23/58". Limits over 100% are shown (overcommit is normal).
+func renderAllocation(a allocation) []string {
+	return []string{
+		"Allocated:",
+		allocationLine("cpu", "m", a.Requests.CPUMilli, a.Limits.CPUMilli, a.Allocatable.CPUMilli, 1),
+		allocationLine("memory", "Mi", a.Requests.MemoryBytes, a.Limits.MemoryBytes, a.Allocatable.MemoryBytes, bytesPerMiB),
+		fmt.Sprintf("  pods %d/%d", a.Pods, a.PodCapacity),
+	}
+}
+
+// podRestarts sums the restart counts of the pod's containers.
+func podRestarts(pod *corev1.Pod) int32 {
+	var n int32
+	for _, st := range pod.Status.ContainerStatuses {
+		n += st.RestartCount
+	}
+	return n
+}
+
+// podReady reports whether the pod's Ready condition is true.
+func podReady(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+// renderNodePods renders up to limit pods (limit -1 lists all), largest memory
+// request first, ties by namespace and name, one per line
+// "<ns>/<name>  cpu <req>  mem <req>  restarts <n>  <phase>[ not ready]",
+// followed by a hint naming the node when pods were cut. A node without pods
+// renders "Pods on node: none".
+func renderNodePods(node string, pods []corev1.Pod, limit int) []string {
+	if len(pods) == 0 {
+		return []string{"Pods on node: none"}
+	}
+	type entry struct {
+		pod *corev1.Pod
+		req resourceTotals
+	}
+	entries := make([]entry, len(pods))
+	for i := range pods {
+		req, _ := podResources(&pods[i])
+		entries[i] = entry{&pods[i], req}
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		return cmp.Or(cmp.Compare(b.req.MemoryBytes, a.req.MemoryBytes),
+			cmp.Compare(a.pod.Namespace, b.pod.Namespace), cmp.Compare(a.pod.Name, b.pod.Name))
+	})
+	shown := entries
+	if limit != noNodePodsLimit && limit < len(entries) {
+		shown = entries[:limit]
+	}
+	lines := []string{fmt.Sprintf("Pods on node (%d):", len(pods))}
+	for _, e := range shown {
+		state := string(e.pod.Status.Phase)
+		if !podReady(e.pod) {
+			state += " not ready"
+		}
+		lines = append(lines, fmt.Sprintf("  %s/%s  cpu %dm  mem %dMi  restarts %d  %s",
+			e.pod.Namespace, e.pod.Name, e.req.CPUMilli, e.req.MemoryBytes/bytesPerMiB, podRestarts(e.pod), state))
+	}
+	if cut := len(entries) - len(shown); cut > 0 {
+		lines = append(lines, fmt.Sprintf("  +%d more; k8s_get_resources kind=pods all_namespaces=true field_selector=spec.nodeName=%s", cut, node))
+	}
+	return lines
+}
+
+// nodePodsNote is the single line that replaces the allocation and pod
+// sections when the pods on a node cannot be read.
+func nodePodsNote(err error) string {
+	return "note: allocation and pods on node unavailable, could not read pods: " + strings.Join(strings.Fields(err.Error()), " ")
 }

@@ -130,7 +130,7 @@ func (s *oplogTestSuite) TestOperationAttrsAllowList() {
 		{ToolGetResources,
 			`{"kind":"pods","name":"x","namespace":"n","all_namespaces":true,"label_selector":"a=b","field_selector":"c=d","limit":5,"output":"full"}`,
 			[]string{"kind", "name", "namespace", "all_namespaces", "label_selector", "field_selector", "limit", "output"}},
-		{ToolDescribe, `{"kind":"pods","name":"x","namespace":"n"}`, []string{"kind", "name", "namespace"}},
+		{ToolDescribe, `{"kind":"nodes","name":"x","namespace":"n","output":"full","node_pods":3}`, []string{"kind", "name", "namespace", "output", "node_pods"}},
 		{ToolGetLogs, `{"pod":"p","namespace":"n","container":"c","previous":true,"tail_lines":10,"max_line_bytes":200,"grep":"secret","since":"5m"}`,
 			[]string{"pod", "namespace", "container", "previous", "tail_lines", "max_line_bytes", "since"}},
 		{ToolGetEvents, `{"namespace":"n","all_namespaces":true,"object_kind":"Pod","object_name":"p","warnings_only":true}`,

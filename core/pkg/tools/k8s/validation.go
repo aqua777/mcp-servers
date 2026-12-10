@@ -226,6 +226,20 @@ func validateDescribeOutput(output string) (err error) {
 	return nil
 }
 
+// validateDescribeArgs checks the k8s_describe arguments.
+func validateDescribeArgs(a describeArgs) error {
+	if err := validateObjectArgs(a.Kind, a.Name, a.Namespace); err != nil {
+		return err
+	}
+	if err := validateDescribeOutput(a.Output); err != nil {
+		return err
+	}
+	if a.NodePods < noNodePodsLimit {
+		return invalidArgument(fmt.Errorf("argument %q must be %d or greater, got %d", "node_pods", noNodePodsLimit, a.NodePods))
+	}
+	return nil
+}
+
 const (
 	targetPods  = "pods"
 	targetNodes = "nodes"

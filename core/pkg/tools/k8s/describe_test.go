@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -249,4 +250,135 @@ func (s *describeTestSuite) TestEmptyReplicaSetsCollapseOnlyInText() {
 	}
 	s.Require().NoError(json.Unmarshal([]byte(resultText(callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web", "format": "json"}))), &env))
 	s.Len(env.Data.Children, 3)
+}
+
+const (
+	nodePath     = "/api/v1/nodes/node-1"
+	allPodsPath  = "/api/v1/pods"
+	nodeSelector = "spec.nodeName=node-1,status.phase!=Succeeded,status.phase!=Failed"
+)
+
+func (s *describeTestSuite) nodeDoc() map[string]any {
+	doc := objDoc("Node", "node-1", "n1", "")
+	doc["status"] = map[string]any{"allocatable": map[string]any{"cpu": "4", "memory": "8Gi", "pods": "58"}}
+	return doc
+}
+
+func (s *describeTestSuite) nodePodDoc(name, mem string, ready bool) map[string]any {
+	doc := podSpecDoc(name, [3]any{"c", map[string]any{"cpu": "100m", "memory": mem}, map[string]any{"cpu": "200m", "memory": mem}})
+	status := "False"
+	if ready {
+		status = "True"
+	}
+	doc["status"] = map[string]any{"phase": "Running", "conditions": []any{map[string]any{"type": "Ready", "status": status}}}
+	return doc
+}
+
+func (s *describeTestSuite) describeNode(extra map[string]stubResponse, args map[string]any) (*fakeAPI, string, bool) {
+	routes := map[string]stubResponse{
+		nodePath:                            {Body: jsonBody(s.T(), s.nodeDoc())},
+		"/api/v1/events":                    eventListBody(s.T()),
+		"/api/v1/namespaces/default/events": eventListBody(s.T()),
+	}
+	for k, v := range extra {
+		routes[k] = v
+	}
+	cs, api := serveTools(s.T(), Options{}, routes)
+	full := map[string]any{"kind": "nodes", "name": "node-1"}
+	for k, v := range args {
+		full[k] = v
+	}
+	res := callTool(s.T(), cs, ToolDescribe, full)
+	return api, resultText(res), res.IsError
+}
+
+func (s *describeTestSuite) TestNodeShowsAllocationAndPods() {
+	pods := listBody(s.T(), "PodList", s.nodePodDoc("web-1", "512Mi", true), s.nodePodDoc("web-2", "1Gi", false))
+	api, text, isErr := s.describeNode(map[string]stubResponse{allPodsPath: pods}, nil)
+	s.False(isErr, text)
+	s.Contains(text, "Allocated:")
+	s.Contains(text, "  cpu requests 200m/4000m (5%) limits 400m (10%)")
+	s.Contains(text, "  pods 2/58")
+	s.Contains(text, "Pods on node (2):")
+	s.Less(strings.Index(text, "default/web-2"), strings.Index(text, "default/web-1"))
+	s.Contains(text, "default/web-2  cpu 100m  mem 1024Mi  restarts 0  Running not ready")
+	s.Equal(nodeSelector, api.queryOf(s.T(), allPodsPath).Get("fieldSelector"))
+}
+
+func (s *describeTestSuite) nodeWithPods(n int, args map[string]any) string {
+	docs := make([]map[string]any, n)
+	for i := range docs {
+		docs[i] = s.nodePodDoc(fmt.Sprintf("p%02d", i), fmt.Sprintf("%dMi", 100+i), true)
+	}
+	_, text, isErr := s.describeNode(map[string]stubResponse{allPodsPath: listBody(s.T(), "PodList", docs...)}, args)
+	s.False(isErr, text)
+	return text
+}
+
+func (s *describeTestSuite) TestNodePodsLimit() {
+	for _, c := range []struct {
+		args  map[string]any
+		lines int
+		more  string
+	}{
+		{nil, 15, "+5 more"},
+		{map[string]any{"node_pods": 0}, 15, "+5 more"},
+		{map[string]any{"node_pods": 3}, 3, "+17 more"},
+		{map[string]any{"node_pods": -1}, 20, ""},
+	} {
+		text := s.nodeWithPods(20, c.args)
+		s.Equal(c.lines, strings.Count(text, "default/p"), c.args)
+		if c.more == "" {
+			s.NotContains(text, "more;")
+		} else {
+			s.Contains(text, c.more)
+		}
+	}
+}
+
+func (s *describeTestSuite) TestNodePodsInvalid() {
+	_, text, isErr := s.describeNode(nil, map[string]any{"node_pods": -2})
+	s.True(isErr)
+	s.Contains(text, "node_pods")
+}
+
+func (s *describeTestSuite) TestNodePodsForbiddenDegradesToNote() {
+	_, text, isErr := s.describeNode(map[string]stubResponse{allPodsPath: {Status: 403, Body: statusBody(403, "Forbidden", "no pods")}}, nil)
+	s.False(isErr, text)
+	s.Contains(text, "Node node-1")
+	s.Contains(text, "Allocatable:")
+	s.Equal(1, strings.Count(text, "note: allocation and pods on node unavailable"))
+	s.NotContains(text, "Allocated:")
+}
+
+func (s *describeTestSuite) TestNodeFullOutputHasNoSections() {
+	pods := listBody(s.T(), "PodList", s.nodePodDoc("web-1", "512Mi", true))
+	api, text, isErr := s.describeNode(map[string]stubResponse{allPodsPath: pods}, map[string]any{"output": "full"})
+	s.False(isErr, text)
+	s.NotContains(text, "Allocated:")
+	s.NotContains(text, "Pods on node")
+	s.Empty(api.requestsTo(allPodsPath))
+}
+
+func (s *describeTestSuite) TestNodeJSONHasAllocation() {
+	pods := listBody(s.T(), "PodList", s.nodePodDoc("web-1", "512Mi", true))
+	_, text, _ := s.describeNode(map[string]stubResponse{allPodsPath: pods}, map[string]any{"format": "json"})
+	var env struct {
+		Data describeData `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(text), &env))
+	s.Require().NotNil(env.Data.Allocation)
+	s.Equal(1, env.Data.Allocation.Pods)
+	s.Equal(int64(58), env.Data.Allocation.PodCapacity)
+}
+
+func (s *describeTestSuite) TestNonNodeIgnoresNodePods() {
+	cs, api := serveTools(s.T(), Options{}, map[string]stubResponse{
+		podPath:                             {Body: jsonBody(s.T(), objDoc("Pod", "web-1", "p1", ""))},
+		"/api/v1/namespaces/default/events": eventListBody(s.T()),
+	})
+	res := callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "pods", "name": "web-1", "node_pods": 3, "format": "json"})
+	s.False(res.IsError, resultText(res))
+	s.NotContains(resultText(res), "allocation")
+	s.Empty(api.requestsTo(allPodsPath))
 }

@@ -190,3 +190,20 @@ func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
 	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", SortBy: "bogus"}), "sort_by")
 	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", Limit: -2}), "limit")
 }
+
+func (s *validationTestSuite) TestValidateDescribeArgs() {
+	base := describeArgs{Kind: "nodes", Name: "n"}
+	s.NoError(validateDescribeArgs(base))
+	for _, n := range []int{0, noNodePodsLimit, 3} {
+		base.NodePods = n
+		s.NoError(validateDescribeArgs(base))
+	}
+	base.NodePods = -2
+	err := validateDescribeArgs(base)
+	s.ErrorContains(err, "node_pods")
+	var apiErr *APIError
+	s.Require().ErrorAs(err, &apiErr)
+	s.Equal(reasonInvalidArgument, apiErr.Reason)
+	s.Error(validateDescribeArgs(describeArgs{Name: "n"}))
+	s.Error(validateDescribeArgs(describeArgs{Kind: "pods", Name: "n", Output: "bogus"}))
+}

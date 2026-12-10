@@ -87,6 +87,11 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 		s.Contains(string(top), want)
 	}
 	s.Contains(byName[ToolTop].Description, "25")
+	describe, err := json.Marshal(byName[ToolDescribe].InputSchema)
+	s.Require().NoError(err)
+	for _, want := range []string{`"node_pods"`, `"minimum":-1`, "default 15", "-1 lists all"} {
+		s.Contains(string(describe), want)
+	}
 	logs := byName[ToolGetLogs]
 	s.Contains(logs.Description, "max_line_bytes")
 	schema, err := json.Marshal(logs.InputSchema)

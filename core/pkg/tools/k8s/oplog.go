@@ -73,7 +73,9 @@ var loggedArgs = map[string][]loggedArg{
 		sameName(argSelector, "label_selector", "field_selector"),
 		sameName(argInt, "limit"),
 		sameName(argString, "output")),
-	ToolDescribe: sameName(argString, "kind", "name", "namespace", "output"),
+	ToolDescribe: concatArgs(
+		sameName(argString, "kind", "name", "namespace", "output"),
+		sameName(argInt, "node_pods")),
 	ToolGetLogs: concatArgs(
 		sameName(argString, "pod", "workload", "namespace", "container"),
 		sameName(argSelector, "label_selector"),
