@@ -417,7 +417,10 @@ There is no reference Kubernetes server in the upstream MCP repository; this ser
 - `--allowed-contexts` and `--allowed-namespaces` restrict contexts and namespaces; the kubeconfig file is never modified.
 
 #### Transport
-- stdio only; klog is redirected to stderr.
+- stdio (default) and Streamable HTTP (`--transport http`) served at `/mcp`, plus an unauthenticated `GET /healthz`; klog is redirected to stderr in both modes.
+- HTTP mode: `--listen` (default `127.0.0.1:8080`), `--auth-token` / `K8S_AUTH_TOKEN` (constant-time bearer check, mandatory for non-loopback binds), `--session-timeout` (default `30m`). Loopback binds also reject non-loopback `Host` headers (DNS-rebinding guard).
+- One server instance per MCP session, so `k8s_use_context` is isolated per session. Graceful shutdown on SIGINT/SIGTERM (5 s grace, then open streams are closed).
+- No TLS (use a reverse proxy), CORS, rate limiting or multiple tokens. A command-line `--auth-token` is visible in the process list; prefer `K8S_AUTH_TOKEN`.
 
 ### 🔄 Known Differences (vs `kubectl`)
 
@@ -431,11 +434,11 @@ There is no reference Kubernetes server in the upstream MCP repository; this ser
 ### ⚠️ Limitations
 
 #### Not Implemented
-- **HTTP / SSE transport, `--transport`, `--listen`, `--auth-token`** - deferred to a follow-up sprint.
+- **SSE transport, TLS, CORS, rate limiting** - out of scope; Streamable HTTP is implemented.
 - **Write operations, `exec`, `port-forward`, `watch`, `follow`** - out of scope; the read-only guard is not configurable.
 - **In-cluster configuration and custom connection flags** - identity always comes from the kubeconfig.
 - **`k8s_list_namespaces`** - use `k8s_get_resources kind=namespaces`.
 
 ## 📋 Testing Status
-- Unit tests use `testify/suite` against `httptest` fake API servers (`core/pkg/tools/k8s`) and cover flag/env mapping in `cmd/k8s-mcp`.
-- Coverage exceptions (verified manually): exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown.
+- Unit tests use `testify/suite` against `httptest` fake API servers (`core/pkg/tools/k8s`) and cover flag/env mapping and HTTP mode (auth, Host guard, session isolation and expiry, shutdown) in `cmd/k8s-mcp`.
+- Coverage exceptions (verified manually): exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown of the real process, real exposure on non-loopback interfaces.

@@ -1,20 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/suite"
 )
 
-// Coverage exception (documented per CLAUDE.md): runK8sMCPExample and main are
-// not unit-tested. runK8sMCPExample spawns `go run ../../cmd/k8s-mcp` as a
+// Coverage exception (documented per CLAUDE.md): runK8sMCPExample, connectStdio
+// and main are not unit-tested. connectStdio spawns `go run ../../cmd/k8s-mcp` as a
 // subprocess and talks stdio to it against a live kubeconfig/cluster, and main
 // calls krait's Execute and log.Fatal, which parse os.Args and exit the
-// process. resolveKubeconfig and printTool are tested directly.
+// process. The HTTP path (httpSettings, newHTTPTransport, connectHTTP) and
+// resolveKubeconfig, printTool, useSession are tested directly.
 
 type ExampleTestSuite struct {
 	suite.Suite
@@ -90,4 +96,113 @@ func (s *ExampleTestSuite) TestPrintTool() {
 	s.Require().Error(err)
 	s.Contains(err.Error(), "tool error")
 	s.Error(printTool(context.Background(), sess, "missing", map[string]any{}))
+}
+
+// recordingServer serves a one-tool MCP server over Streamable HTTP and records
+// the Authorization header of every request.
+func (s *ExampleTestSuite) recordingServer() (*httptest.Server, func() []string) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "1"}, nil)
+	server.AddTool(&mcp.Tool{Name: "ok", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "hello"}}}, nil
+		})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	var mu sync.Mutex
+	var seen []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Authorization"))
+		mu.Unlock()
+		handler.ServeHTTP(w, r)
+	}))
+	s.T().Cleanup(ts.Close)
+	return ts, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+}
+
+func (s *ExampleTestSuite) TestHTTPConnectSendsBearerToken() {
+	ts, headers := s.recordingServer()
+	sess, err := connectHTTP(context.Background(), ts.URL, "s3cret")
+	s.Require().NoError(err)
+	s.NoError(printTool(context.Background(), sess, "ok", map[string]any{}))
+	s.Require().NoError(sess.Close())
+
+	got := headers()
+	s.Require().NotEmpty(got)
+	for _, h := range got {
+		s.Equal("Bearer s3cret", h)
+	}
+}
+
+func (s *ExampleTestSuite) TestHTTPConnectWithoutTokenSendsNoHeader() {
+	ts, headers := s.recordingServer()
+	sess, err := connectHTTP(context.Background(), ts.URL, "")
+	s.Require().NoError(err)
+	s.Require().NoError(sess.Close())
+	for _, h := range headers() {
+		s.Empty(h)
+	}
+}
+
+func (s *ExampleTestSuite) TestNewHTTPTransportEndpoint() {
+	tr := newHTTPTransport("http://127.0.0.1:1/mcp", "t")
+	s.Equal("http://127.0.0.1:1/mcp", tr.Endpoint)
+	s.IsType(bearerRoundTripper{}, tr.HTTPClient.Transport)
+	s.IsType(&http.Transport{}, newHTTPTransport("http://x/mcp", "").HTTPClient.Transport)
+}
+
+func (s *ExampleTestSuite) TestUnreachableURLNamesURL() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	url := "http://" + ln.Addr().String() + "/mcp"
+	s.Require().NoError(ln.Close())
+
+	var sess *mcp.ClientSession
+	s.NotPanics(func() { sess, err = connectHTTP(context.Background(), url, "t") })
+	s.Require().Error(err)
+	s.Nil(sess)
+	s.Contains(err.Error(), url)
+	s.Contains(err.Error(), "cannot connect to k8s-mcp")
+}
+
+func (s *ExampleTestSuite) TestRejectedTokenNamesURL() {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+	_, err := connectHTTP(context.Background(), ts.URL, "wrong")
+	s.Require().Error(err)
+	s.Contains(err.Error(), ts.URL)
+}
+
+func (s *ExampleTestSuite) TestHTTPSettings() {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+	var warn bytes.Buffer
+	url, token := httpSettings(env(map[string]string{"K8S_MCP_URL": "http://h/mcp", "K8S_MCP_TOKEN": "t"}), &warn)
+	s.Equal("http://h/mcp", url)
+	s.Equal("t", token)
+	s.Empty(warn.String())
+
+	url, token = httpSettings(env(map[string]string{}), &warn)
+	s.Empty(url)
+	s.Empty(token)
+	s.Empty(warn.String(), "stdio path is silent")
+
+	url, token = httpSettings(env(map[string]string{"K8S_MCP_TOKEN": "t"}), &warn)
+	s.Empty(url)
+	s.Empty(token)
+	s.Contains(warn.String(), "K8S_MCP_TOKEN is set without K8S_MCP_URL")
+	s.Contains(warn.String(), "stdio")
+}
+
+func (s *ExampleTestSuite) TestUseSessionListsToolsAndFailsOnMissingTool() {
+	// The in-memory server has no k8s tools, so the first tool call fails with
+	// the tool name in the error rather than panicking.
+	err := useSession(context.Background(), s.session(), "default")
+	s.Require().Error(err)
+	s.Contains(err.Error(), "k8s_list_contexts")
 }

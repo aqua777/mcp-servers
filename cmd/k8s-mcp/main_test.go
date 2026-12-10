@@ -390,7 +390,26 @@ func (s *MainTestSuite) TestDocsLinksResolveAndStatus() {
 	root := filepath.Join("..", "..")
 	capabilities, err := os.ReadFile(filepath.Join(root, "docs", "CAPABILITIES.md"))
 	s.Require().NoError(err)
-	s.Contains(string(capabilities), "| Kubernetes | `cmd/k8s-mcp` | stdio | Implemented (stdio; HTTP transport deferred) |")
+	s.Contains(string(capabilities), "| Kubernetes | `cmd/k8s-mcp` | stdio, Streamable HTTP | Implemented (stdio, Streamable HTTP) |")
+	s.NotContains(string(capabilities), "HTTP transport deferred")
+
+	design, err := os.ReadFile(filepath.Join(root, "docs", "architecture", "k8s-mcp.md"))
+	s.Require().NoError(err)
+	s.Contains(string(design), "stdio and Streamable HTTP")
+	for _, marker := range []string{"HTTP transport deferred", "(deferred; not implemented)", "*(deferred)* `", "*(deferred)* HTTP", "*(deferred)* Context", "*(deferred)* Share"} {
+		s.NotContains(string(design), marker)
+	}
+
+	readme, err := os.ReadFile(filepath.Join(root, "cmd", "k8s-mcp", "README.md"))
+	s.Require().NoError(err)
+	for _, want := range []string{"--transport", "--listen", "--auth-token", "--session-timeout", "K8S_AUTH_TOKEN", "claude mcp add --transport http", "process list", "reverse proxy"} {
+		s.Contains(string(readme), want)
+	}
+
+	parity, err := os.ReadFile(filepath.Join(root, "docs", "parity.md"))
+	s.Require().NoError(err)
+	s.Contains(string(parity), "Streamable HTTP")
+	s.NotContains(string(parity), "deferred to a follow-up sprint")
 
 	docs := []string{
 		"README.md",
