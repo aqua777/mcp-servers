@@ -431,7 +431,9 @@ func (s *SessionTestSuite) TestOnlyReadRequestsReachAPIServer() {
 		Name: k8stools.ToolGetResources, Arguments: map[string]any{"kind": "pods", "namespace": "default"},
 	})
 	s.Require().NoError(err)
-	s.NotNil(res)
+	s.Require().NotNil(res)
+	s.False(res.IsError, "k8s_get_resources must succeed against the fake API server")
+	s.NotEmpty(res.Content, "k8s_get_resources must return content")
 	s.Greater(len(s.api.recordedMethods()), afterAPIResources, "k8s_get_resources must reach the fake API server")
 
 	for _, m := range s.api.recordedMethods() {
