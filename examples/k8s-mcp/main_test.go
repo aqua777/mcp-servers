@@ -19,8 +19,10 @@ import (
 // and main are not unit-tested. connectStdio spawns `go run ../../cmd/k8s-mcp` as a
 // subprocess and talks stdio to it against a live kubeconfig/cluster, and main
 // calls krait's Execute and log.Fatal, which parse os.Args and exit the
-// process. The HTTP path (httpSettings, newHTTPTransport, connectHTTP) and
-// resolveKubeconfig, printTool, useSession are tested directly.
+// process. The HTTP path (httpSettings, newHTTPTransport, connectHTTP),
+// resolveKubeconfig and printTool are tested directly; useSession is only
+// partly tested (its ListTools error and success-path printTool branches need a
+// live k8s server and are covered by the demos, not by unit tests).
 
 type ExampleTestSuite struct {
 	suite.Suite

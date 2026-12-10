@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -25,6 +26,11 @@ import (
 // Coverage exceptions (verified by docs/sprints/current/demos/phase1_http.go):
 // runHTTPServer's serving path after a successful bind (signal-driven shutdown
 // of the real process) and real exposure on non-loopback interfaces.
+//
+// serveHTTP's `return err` after shutdown (Serve failing with something other
+// than http.ErrServerClosed once shutdown has begun) is an exception that is
+// not simulable: net/http reports ErrServerClosed for every Accept failure
+// after Shutdown has started, so the branch is purely defensive.
 
 const testToken = "s3cret-token"
 
@@ -197,8 +203,19 @@ func (s *AuthTestSuite) TestRejectsBadCredentials() {
 		rec := s.do(h, http.MethodPost, "/mcp", header)
 		s.Equal(http.StatusUnauthorized, rec.Code, header)
 		s.Equal("Bearer", rec.Header().Get("WWW-Authenticate"), header)
+		s.Equal("unauthorized\n", rec.Body.String(), header)
+		s.NotContains(rec.Body.String(), testToken, header)
+		s.NotContains(fmt.Sprint(rec.Header()), testToken, header)
 	}
 	s.Zero(s.calls)
+}
+
+func (s *AuthTestSuite) TestAuthorizedResponseDoesNotEchoToken() {
+	h := bearerAuth(testToken, s.next)
+	rec := s.do(h, http.MethodPost, "/mcp", "Bearer "+testToken)
+	s.Equal(http.StatusNoContent, rec.Code)
+	s.NotContains(rec.Body.String(), testToken)
+	s.NotContains(fmt.Sprint(rec.Header()), testToken)
 }
 
 func (s *AuthTestSuite) TestEmptyTokenDisablesCheck() {
@@ -223,6 +240,38 @@ func (s *AuthTestSuite) TestMuxRouting() {
 	s.Zero(s.calls)
 	s.Equal(http.StatusNoContent, s.do(mux, http.MethodPost, "/mcp", "Bearer "+testToken).Code)
 	s.Equal(1, s.calls)
+}
+
+// TestMuxPathVariants pins how near-miss paths behave: without a valid token
+// none may reach the MCP handler, and with one only variants that the mux maps
+// to exactly /mcp may.
+func (s *AuthTestSuite) TestMuxPathVariants() {
+	mux := newHTTPMux(s.next, testToken)
+	variants := []struct {
+		path        string
+		noToken     int  // status without a token
+		withToken   int  // status with a valid token
+		reachesNext bool // whether the valid-token request reaches the handler
+	}{
+		{"/mcp?q=1", http.StatusUnauthorized, http.StatusNoContent, true},
+		{"/mcp/", http.StatusNotFound, http.StatusNotFound, false},
+		{"/MCP", http.StatusNotFound, http.StatusNotFound, false},
+		{"/mcp/x", http.StatusNotFound, http.StatusNotFound, false},
+		{"//mcp", http.StatusTemporaryRedirect, http.StatusTemporaryRedirect, false},
+	}
+	for _, v := range variants {
+		before := s.calls
+		s.Equal(v.noToken, s.do(mux, http.MethodPost, v.path, "").Code, v.path)
+		s.Equal(v.noToken, s.do(mux, http.MethodPost, v.path, "Bearer wrong").Code, v.path)
+		s.Equal(before, s.calls, "%s must not reach the handler without a token", v.path)
+
+		s.Equal(v.withToken, s.do(mux, http.MethodPost, v.path, "Bearer "+testToken).Code, v.path)
+		if v.reachesNext {
+			s.Equal(before+1, s.calls, v.path)
+		} else {
+			s.Equal(before, s.calls, v.path)
+		}
+	}
 }
 
 // apiRecorder is a fake kube-apiserver that records request methods.
@@ -372,15 +421,47 @@ func (s *SessionTestSuite) TestWrongTokenCannotConnect() {
 
 func (s *SessionTestSuite) TestOnlyReadRequestsReachAPIServer() {
 	session := s.connect(testToken)
-	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: k8stools.ToolAPIResources})
-	s.Require().NoError(err)
-	s.False(res.IsError)
+	s.Require().Empty(s.api.recordedMethods(), "connecting alone must not reach the API server")
 
-	methods := s.api.recordedMethods()
-	s.NotEmpty(methods)
-	for _, m := range methods {
+	s.call(session, k8stools.ToolAPIResources, nil)
+	afterAPIResources := len(s.api.recordedMethods())
+	s.Require().NotZero(afterAPIResources, "k8s_api_resources must reach the fake API server")
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: k8stools.ToolGetResources, Arguments: map[string]any{"kind": "pods", "namespace": "default"},
+	})
+	s.Require().NoError(err)
+	s.NotNil(res)
+	s.Greater(len(s.api.recordedMethods()), afterAPIResources, "k8s_get_resources must reach the fake API server")
+
+	for _, m := range s.api.recordedMethods() {
 		s.Equal(http.MethodGet, m)
 	}
+}
+
+// TestTokenNeverAppearsInLogsOrResponses runs authorized, unauthorized and
+// bad-scheme requests against the real handler and scans the logs and every
+// response body and header for the token.
+func (s *SessionTestSuite) TestTokenNeverAppearsInLogsOrResponses() {
+	session := s.connect(testToken)
+	s.call(session, k8stools.ToolListContexts, nil)
+
+	for _, authorization := range []string{"", "Bearer wrong", "Basic " + testToken, testToken, "Bearer " + testToken} {
+		req, err := http.NewRequest(http.MethodPost, s.server.URL+"/mcp", strings.NewReader(initializeBody))
+		s.Require().NoError(err)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		s.Require().NoError(err)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		s.NotContains(string(body), testToken, authorization)
+		s.NotContains(fmt.Sprint(resp.Header), testToken, authorization)
+	}
+	s.NotContains(s.logs.String(), testToken)
 }
 
 func (s *SessionTestSuite) TestSessionCreationFailureIsLogged() {
@@ -636,19 +717,26 @@ func (s *LifecycleTestSuite) TestIdleSessionExpires() {
 	id := s.initialize("")
 	s.Equal(http.StatusOK, s.status(pingBody, id, ""))
 
-	time.Sleep(500 * time.Millisecond)
+	// Waiting longer than the timeout cannot flake; polling would keep the
+	// session alive, so a single generous wait is used instead.
+	time.Sleep(2 * time.Second)
 
 	s.Equal(http.StatusNotFound, s.status(pingBody, id, ""), "idle session must be gone")
 	s.NotEmpty(s.initialize(""), "a fresh session works")
 }
 
 func (s *LifecycleTestSuite) TestActiveSessionStaysAlive() {
-	s.start(400 * time.Millisecond)
+	// Total runtime (10 x 200ms) exceeds the timeout, while each gap is a fifth
+	// of it (800ms of slack per request), so only activity keeps the session.
+	const timeout = time.Second
+	s.start(timeout)
 	id := s.initialize("")
-	for i := 0; i < 6; i++ {
-		time.Sleep(150 * time.Millisecond)
+	begin := time.Now()
+	for i := 0; i < 10; i++ {
+		time.Sleep(200 * time.Millisecond)
 		s.Equal(http.StatusOK, s.status(pingBody, id, ""), "request %d", i)
 	}
+	s.Greater(time.Since(begin), timeout, "test must outlast one timeout window to be meaningful")
 }
 
 func (s *LifecycleTestSuite) TestHostGuardRejectsForeignHost() {
@@ -658,9 +746,14 @@ func (s *LifecycleTestSuite) TestHostGuardRejectsForeignHost() {
 	defer resp.Body.Close()
 	s.Equal(http.StatusForbidden, resp.StatusCode, "guard applies even with a valid token")
 	s.Empty(resp.Header.Get("Mcp-Session-Id"), "no session may be created")
-	bogus := s.do(http.MethodPost, initializeBody, "rejected-session-id", "")
-	defer bogus.Body.Close()
-	s.NotEqual(http.StatusOK, bogus.StatusCode, "unknown session id must not be accepted")
+
+	// The guard also protects an established session and other methods.
+	id := s.initialize("")
+	s.Equal(http.StatusForbidden, s.status(pingBody, id, "evil.example"))
+	stream := s.do(http.MethodGet, "", id, "evil.example")
+	defer stream.Body.Close()
+	s.Equal(http.StatusForbidden, stream.StatusCode)
+	s.Equal(http.StatusOK, s.status(pingBody, id, ""), "session itself is unaffected")
 
 	_, port, err := net.SplitHostPort(strings.TrimPrefix(s.base, "http://"))
 	s.Require().NoError(err)

@@ -91,7 +91,7 @@ The server can do exactly what the kubeconfig identity can read. Use a read-only
 
 ## Testing
 
-Unit tests cover flag and environment mapping, validation, positional argument rejection, klog redirection, and HTTP mode (bearer auth, Host guard, per-session isolation, session expiry, graceful shutdown with an open stream). Exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown of the real process and real exposure on non-loopback interfaces are verified manually (see the sprint demos).
+Unit tests cover flag and environment mapping, validation, positional argument rejection, klog redirection, and HTTP mode (bearer auth, Host guard, per-session isolation, session expiry, graceful shutdown with an open stream). Exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown of the real process and real exposure on non-loopback interfaces are verified manually.
 
 ```bash
 go test -p=1 -count=1 -cover ./cmd/k8s-mcp ./core/pkg/tools/k8s

@@ -337,7 +337,7 @@ func (s *MainTestSuite) TestStdioWithHTTPFlagsWarnsAndStillServes() {
 
 	var err error
 	stdout, stderr := captureStd(s.T(), func() {
-		err = newAppWithArgs([]string{"--transport", "stdio", "--auth-token", "x"}, func([]string) error {
+		err = newAppWithArgs([]string{"--transport", "stdio", "--auth-token", testToken}, func([]string) error {
 			return serveTransport(context.Background(), k8stools.Options{})
 		})
 	})
@@ -346,6 +346,8 @@ func (s *MainTestSuite) TestStdioWithHTTPFlagsWarnsAndStillServes() {
 	s.Empty(stdout)
 	s.Equal(1, strings.Count(stderr, "ignored in stdio mode"))
 	s.Contains(stderr, "--auth-token")
+	s.NotContains(stderr, testToken, "warning names the flag, never its value")
+	s.NotContains(stdout, testToken)
 }
 
 func (s *MainTestSuite) TestHTTPModeEmitsNoIgnoredFlagWarning() {
@@ -353,13 +355,15 @@ func (s *MainTestSuite) TestHTTPModeEmitsNoIgnoredFlagWarning() {
 	cancel()
 	var err error
 	stdout, stderr := captureStd(s.T(), func() {
-		err = newAppWithArgs([]string{"--transport", "http", "--listen", "127.0.0.1:0", "--auth-token", "x", "--session-timeout", "1m"}, func([]string) error {
+		err = newAppWithArgs([]string{"--transport", "http", "--listen", "127.0.0.1:0", "--auth-token", testToken, "--session-timeout", "1m"}, func([]string) error {
 			return serveTransport(ctx, k8stools.Options{})
 		})
 	})
 	s.Require().NoError(err)
 	s.Empty(stdout)
 	s.NotContains(stderr, "ignored in stdio mode")
+	s.NotContains(stderr, testToken, "startup log must not reveal the token")
+	s.NotContains(stdout, testToken)
 }
 
 // TestHTTPModeLogsGoToStderr covers the stderr discipline: with klog redirected
@@ -373,13 +377,16 @@ func (s *MainTestSuite) TestHTTPModeLogsGoToStderr() {
 		redirectKlog(os.Stderr)
 		klog.Info("klog line in http mode")
 		klog.Flush()
-		err = runHTTPServer(ctx, httpConfig{Listen: "127.0.0.1:0", SessionTimeout: time.Minute}, k8stools.Options{})
+		err = runHTTPServer(ctx, httpConfig{Listen: "127.0.0.1:0", Token: testToken, SessionTimeout: time.Minute}, k8stools.Options{})
 	})
 	klog.SetOutput(os.Stderr)
 	s.Require().NoError(err)
 	s.Empty(stdout)
 	s.Contains(stderr, "klog line in http mode")
 	s.Contains(stderr, "serving Streamable HTTP")
+	s.Contains(stderr, "auth=true")
+	s.NotContains(stderr, testToken, "startup log records only whether auth is on")
+	s.NotContains(stdout, testToken)
 }
 
 var markdownLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
