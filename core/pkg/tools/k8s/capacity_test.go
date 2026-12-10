@@ -178,7 +178,7 @@ func (s *capacityTestSuite) TestNodeUsageRowsAndRender() {
 func (s *capacityTestSuite) TestRenderFooterAndNamespace() {
 	rows := []usageRow{{Namespace: "ns", Name: "p"}}
 	text := renderUsageRows(rows, targetPods, true, 3, sortByMemory)
-	s.Equal("NAMESPACE\tNAME\tCPU\tCPU%REQ\tMEM\tMEM%REQ\tMEM%LIM\nns\tp\t0m\t-\t0Mi\t-\t-\n[showing 1 of 3 by memory; raise limit]", text)
+	s.Equal("NAMESPACE\tNAME\tCPU\tCPU%REQ\tMEM\tMEM%REQ\tMEM%LIM\nns\tp\t0m\t-\t0Mi\t-\t-\n[showing 1 of 3 by memory; raise limit or try sort_by=cpu]", text)
 	s.NotContains(renderUsageRows(rows, targetPods, false, 1, sortByCPU), "showing")
 }
 
@@ -204,6 +204,27 @@ func (s *capacityTestSuite) TestSortUsageRows() {
 	rows = []usageRow{mk("b", 9, 9), mk("a", 1, 1)}
 	sortUsageRows(rows, sortByName)
 	s.Equal([]string{"a", "b"}, names())
+}
+
+func (s *capacityTestSuite) TestSortUsageRowsIsStable() {
+	// Rows with equal sort key, namespace and name keep their input order.
+	mk := func(tag int64) usageRow {
+		return usageRow{Namespace: "ns", Name: "same", Usage: resourceTotals{CPUMilli: 5, MemoryBytes: 5}, Requests: resourceTotals{CPUMilli: tag}}
+	}
+	for _, sortBy := range []string{sortByCPU, sortByMemory, sortByName} {
+		rows := []usageRow{mk(1), mk(2), mk(3), mk(4)}
+		sortUsageRows(rows, sortBy)
+		for i, r := range rows {
+			s.Equal(int64(i+1), r.Requests.CPUMilli, sortBy)
+		}
+	}
+}
+
+func (s *capacityTestSuite) TestRenderFooterHintsOtherSort() {
+	rows := []usageRow{{Name: "p"}}
+	s.Contains(renderUsageRows(rows, targetPods, false, 2, sortByCPU), "[showing 1 of 2 by cpu; raise limit or try sort_by=memory]")
+	s.Contains(renderUsageRows(rows, targetPods, false, 2, sortByName), "try sort_by=memory]")
+	s.Contains(renderUsageRows(rows, targetPods, false, 2, sortByMemory), "try sort_by=cpu]")
 }
 
 func (s *capacityTestSuite) TestLimitRows() {
@@ -282,6 +303,19 @@ func (s *capacityTestSuite) TestNodeAllocationSumsPods() {
 	s.Equal(2, a.Pods)
 	s.Equal(int64(58), a.PodCapacity)
 	s.Equal(allocation{Allocatable: a.Allocatable, PodCapacity: 58}, nodeAllocation(testNode(), nil))
+}
+
+func (s *capacityTestSuite) TestNodeAllocationSumsLimitsOfLimitedContainers() {
+	pod := corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{
+		ctr("a", rl("100m", "64Mi"), rl("200m", "128Mi")),
+		ctr("b", rl("100m", "64Mi"), nil),
+	}}}
+	a := nodeAllocation(testNode(), []corev1.Pod{pod})
+	s.Equal(resourceTotals{CPUMilli: 200, MemoryBytes: 128 << 20}, a.Requests)
+	s.Equal(resourceTotals{CPUMilli: 200, MemoryBytes: 128 << 20}, a.Limits)
+	// The pod-level limit used for MEM%LIM stays 0 when any container is unlimited.
+	_, lim := podResources(&pod)
+	s.Equal(resourceTotals{}, lim)
 }
 
 func (s *capacityTestSuite) TestRenderAllocation() {

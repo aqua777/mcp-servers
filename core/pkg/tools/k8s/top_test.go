@@ -120,7 +120,7 @@ func (s *topTestSuite) TestDefaultSortAndLimit() {
 	lines := strings.Split(topText(callTool(s.T(), cs, ToolTop, map[string]any{"target": "pods"})), "\n")
 	s.Len(lines, 1+defaultTopLimit+1)
 	s.True(strings.HasPrefix(lines[1], "pod-39\t49m\t-\t"), lines[1])
-	s.Equal("[showing 25 of 40 by cpu; raise limit]", lines[len(lines)-1])
+	s.Equal("[showing 25 of 40 by cpu; raise limit or try sort_by=memory]", lines[len(lines)-1])
 }
 
 func (s *topTestSuite) TestLimitMinusOneReturnsAll() {
@@ -136,7 +136,7 @@ func (s *topTestSuite) TestCustomLimitSortByMemoryAndName() {
 	lines := strings.Split(text, "\n")
 	s.True(strings.HasPrefix(lines[1], "pod-00\t10m"), lines[1])
 	s.True(strings.HasPrefix(lines[2], "pod-01\t11m"), lines[2])
-	s.Equal("[showing 2 of 5 by memory; raise limit]", lines[3])
+	s.Equal("[showing 2 of 5 by memory; raise limit or try sort_by=cpu]", lines[3])
 	text = topText(callTool(s.T(), cs, ToolTop, map[string]any{"target": "pods", "sort_by": "name", "limit": 1}))
 	s.True(strings.HasPrefix(strings.Split(text, "\n")[1], "pod-00\t"))
 }

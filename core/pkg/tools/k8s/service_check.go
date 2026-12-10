@@ -35,6 +35,8 @@ const (
 	maxServiceCheckPods = 20
 	// maxReasonPods caps the pods named in a finding.
 	maxReasonPods = 3
+	// maxUnscheduledText caps the scheduling reason and message of a pod.
+	maxUnscheduledText = 120
 	// headlessClusterIP is the clusterIP of a headless Service.
 	headlessClusterIP = corev1.ClusterIPNone
 )
@@ -168,6 +170,11 @@ func summarizeSlices(items []discoveryv1.EndpointSlice) sliceSummary {
 // "not ready".
 func podNotReadyReason(pod *corev1.Pod) string {
 	if pod.Spec.NodeName == "" {
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason != "" {
+				return "not scheduled: " + truncateText(c.Reason+": "+strings.Join(strings.Fields(c.Message), " "), maxUnscheduledText)
+			}
+		}
 		return "not scheduled"
 	}
 	statuses := append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...)
@@ -226,10 +233,20 @@ func declaresPort(pods []corev1.Pod, target intstr.IntOrString) bool {
 	return false
 }
 
+// truncateText cuts s to at most n bytes of runes, ending in "..." when cut.
+func truncateText(s string, n int) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ":")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-3]) + "..."
+}
+
 // reasonList names up to maxReasonPods not-ready pods with their reasons.
-func reasonList(ready []podReadiness) string {
+func reasonList(pods []podReadiness) string {
 	var parts []string
-	for _, p := range ready {
+	for _, p := range pods {
 		if !p.Ready {
 			parts = append(parts, p.Name+": "+p.Reason)
 		}
@@ -308,8 +325,8 @@ func verdictOf(findings []serviceFinding) string {
 // the pods its selector matches and returns the verdict and findings in order
 // problem, warning, info. Verdict is BROKEN when any problem exists, DEGRADED
 // when only warnings exist, else OK. It makes no API calls.
-func checkService(svc *corev1.Service, slices []discoveryv1.EndpointSlice, pods []corev1.Pod) serviceCheck {
-	return analyzeService(svc, slices, pods, serviceReads{})
+func checkService(svc *corev1.Service, items []discoveryv1.EndpointSlice, pods []corev1.Pod) serviceCheck {
+	return analyzeService(svc, items, pods, serviceReads{})
 }
 
 // analyzeService is checkService with the read errors of the handler: a failed
@@ -353,7 +370,15 @@ func addFindings(c *serviceCheck, svc *corev1.Service, pods []corev1.Pod, reads 
 	if readyPods && reads.slicesErr == nil && c.Slices.Ready == 0 {
 		add(severityWarning, "ready pods exist but the EndpointSlices list no ready endpoints (%s); the endpoint controller may be lagging", sliceCounts(c.Slices))
 	}
-	return
+	readyCount := 0
+	for _, p := range c.Pods {
+		if p.Ready {
+			readyCount++
+		}
+	}
+	if readyCount > 0 && reads.slicesErr == nil && c.Slices.Ready > 0 && readyCount > c.Slices.Ready {
+		add(severityWarning, "%d pods are ready but the EndpointSlices list only %d ready endpoints (%s); the endpoint controller may be lagging", readyCount, c.Slices.Ready, sliceCounts(c.Slices))
+	}
 }
 
 // readReason flattens an error to one line.

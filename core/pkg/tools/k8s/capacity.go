@@ -97,8 +97,15 @@ func effectiveTotals(pod *corev1.Pod, pick func(*corev1.Container) corev1.Resour
 // resource that every counted container limits; otherwise that field is 0.
 // Pod overhead is ignored.
 func podResources(pod *corev1.Pod) (requests, limits resourceTotals) {
+	return podResourcesMode(pod, true)
+}
+
+// podResourcesMode is podResources with a choice for limits: with
+// requireAllLimits false, limits sum every container that sets one (as
+// kubectl describe node does) instead of reporting 0 when any is unlimited.
+func podResourcesMode(pod *corev1.Pod, requireAllLimits bool) (requests, limits resourceTotals) {
 	requests = effectiveTotals(pod, func(c *corev1.Container) corev1.ResourceList { return c.Resources.Requests }, false)
-	limits = effectiveTotals(pod, func(c *corev1.Container) corev1.ResourceList { return c.Resources.Limits }, true)
+	limits = effectiveTotals(pod, func(c *corev1.Container) corev1.ResourceList { return c.Resources.Limits }, requireAllLimits)
 	return requests, limits
 }
 
@@ -227,8 +234,8 @@ func limitRows(rows []usageRow, limit int) []usageRow {
 // columns [NAMESPACE] NAME CPU CPU%REQ MEM MEM%REQ MEM%LIM; node tables have
 // NAME CPU CPU% MEM MEM%, with percentages of allocatable. Missing
 // denominators render "-". When shown < total a footer line reads
-// "[showing N of M by <sortBy>; raise limit]". NAMESPACE appears only when
-// withNamespace is true.
+// "[showing N of M by <sortBy>; raise limit or try sort_by=memory]" (sort_by=cpu
+// when already sorted by memory). NAMESPACE appears only when withNamespace is true.
 func renderUsageRows(rows []usageRow, target string, withNamespace bool, total int, sortBy string) string {
 	header := []string{"NAME", "CPU", "CPU%REQ", "MEM", "MEM%REQ", "MEM%LIM"}
 	if target == targetNodes {
@@ -258,7 +265,11 @@ func renderUsageRows(rows []usageRow, target string, withNamespace bool, total i
 	}
 	text := tsvRows(table)
 	if len(rows) < total {
-		text += fmt.Sprintf("\n[showing %d of %d by %s; raise limit]", len(rows), total, sortBy)
+		other := sortByMemory
+		if sortBy == sortByMemory {
+			other = sortByCPU
+		}
+		text += fmt.Sprintf("\n[showing %d of %d by %s; raise limit or try sort_by=%s]", len(rows), total, sortBy, other)
 	}
 	return text
 }
@@ -310,13 +321,13 @@ func usageNote(kind string, err error) string {
 // allocation is the sum of requests and limits of the non-terminated pods on a node.
 type allocation struct {
 	Requests    resourceTotals `json:"requests"`
-	Limits      resourceTotals `json:"limits"` // sums only containers with limits; informational
+	Limits      resourceTotals `json:"limits"` // per pod, sums the containers that set a limit, like kubectl describe node
 	Allocatable resourceTotals `json:"allocatable"`
 	Pods        int            `json:"pods"`
 	PodCapacity int64          `json:"pod_capacity"`
 }
 
-// nodeAllocation sums podResources over pods (already filtered to
+// nodeAllocation sums podResourcesMode (limits of containers that set one) over pods (already filtered to
 // non-terminated pods on the node) against the node's allocatable.
 func nodeAllocation(node *corev1.Node, pods []corev1.Pod) allocation {
 	a := allocation{
@@ -325,7 +336,7 @@ func nodeAllocation(node *corev1.Node, pods []corev1.Pod) allocation {
 		PodCapacity: node.Status.Allocatable.Pods().Value(),
 	}
 	for i := range pods {
-		req, lim := podResources(&pods[i])
+		req, lim := podResourcesMode(&pods[i], false)
 		a.Requests.CPUMilli += req.CPUMilli
 		a.Requests.MemoryBytes += req.MemoryBytes
 		a.Limits.CPUMilli += lim.CPUMilli

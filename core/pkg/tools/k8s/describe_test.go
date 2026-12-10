@@ -339,6 +339,7 @@ func (s *describeTestSuite) TestNodePodsLimit() {
 func (s *describeTestSuite) TestNodePodsInvalid() {
 	_, text, isErr := s.describeNode(nil, map[string]any{"node_pods": -2})
 	s.True(isErr)
+	s.Contains(text, "InvalidArgument")
 	s.Contains(text, "node_pods")
 }
 

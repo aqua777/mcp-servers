@@ -176,6 +176,52 @@ func (s *serviceCheckTestSuite) TestPodNotReadyReasons() {
 	s.Equal("ContainersNotReady", podNotReadyReason(&cond))
 }
 
+func (s *serviceCheckTestSuite) TestUnscheduledPodShowsSchedulerReason() {
+	pod := webPod("a", false)
+	pod.Spec.NodeName = ""
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable",
+		Message: "0/5 nodes are available:\n 5 Insufficient cpu."}}
+	s.Equal("not scheduled: Unschedulable: 0/5 nodes are available: 5 Insufficient cpu.", podNotReadyReason(&pod))
+	pod.Status.Conditions[0].Message = strings.Repeat("x", 300)
+	got := podNotReadyReason(&pod)
+	s.Len([]rune(got), len("not scheduled: ")+maxUnscheduledText)
+	s.True(strings.HasSuffix(got, "..."))
+	pod.Status.Conditions[0].Message = ""
+	s.Equal("not scheduled: Unschedulable", podNotReadyReason(&pod))
+}
+
+func (s *serviceCheckTestSuite) TestPartialEndpointMismatchWarns() {
+	pods := []corev1.Pod{webPod("web-1", true), webPod("web-2", true), webPod("web-3", true)}
+	got := checkService(webService(intstr.FromString("http")), []discoveryv1.EndpointSlice{slice(1, 0, 0)}, pods)
+	s.Equal(serviceDegraded, got.Verdict)
+	s.Equal([]serviceFinding{{severityWarning, "3 pods are ready but the EndpointSlices list only 1 ready endpoints (1 EndpointSlices, 1 ready, 0 not ready, 0 terminating endpoints); the endpoint controller may be lagging"}}, got.Findings)
+	got = checkService(webService(intstr.FromString("http")), []discoveryv1.EndpointSlice{slice(3, 0, 0)}, pods)
+	s.Equal(serviceOK, got.Verdict)
+}
+
+func (s *serviceCheckTestSuite) TestSummarizeServiceDefaultsTypeAndProtocol() {
+	svc := webService(intstr.FromInt32(8080))
+	svc.Spec.Type = ""
+	svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{Name: "dns", Port: 53, Protocol: corev1.ProtocolUDP})
+	svc.Spec.Ports[0].Protocol = ""
+	sum := summarizeService(svc)
+	s.Equal("ClusterIP", sum.Type)
+	s.Equal("TCP", sum.Ports[0].Protocol)
+	s.Equal("UDP", sum.Ports[1].Protocol)
+	s.Equal(corev1.ProtocolSCTP, portProtocol(corev1.ProtocolSCTP))
+}
+
+func (s *serviceCheckTestSuite) TestDeclaresPortCountsOnlySidecarInitContainers() {
+	always := corev1.ContainerRestartPolicyAlways
+	port := intstr.FromInt32(9090)
+	pod := corev1.Pod{Spec: corev1.PodSpec{InitContainers: []corev1.Container{
+		{Name: "init", Ports: []corev1.ContainerPort{{ContainerPort: 9090}}},
+	}}}
+	s.False(declaresPort([]corev1.Pod{pod}, port))
+	pod.Spec.InitContainers[0].RestartPolicy = &always
+	s.True(declaresPort([]corev1.Pod{pod}, port))
+}
+
 func (s *serviceCheckTestSuite) TestReasonListIsCapped() {
 	var pods []corev1.Pod
 	for i := range 5 {
@@ -350,19 +396,24 @@ func (s *serviceCheckTestSuite) TestHandlerPodListFailureIsWarning() {
 	s.Contains(text, "[warning] could not read pods:")
 }
 
-func (s *serviceCheckTestSuite) TestHandlerNamespaceAndSecretNamedService() {
+func (s *serviceCheckTestSuite) TestHandlerServiceNamedSecretsIsChecked() {
 	cs, api := serveTools(s.T(), Options{}, map[string]stubResponse{
 		"/api/v1/namespaces/default/services/secrets": {Body: jsonBody(s.T(), serviceDoc("secrets", map[string]any{"selector": nil}))},
-		"/api/v1/namespaces/b/services/web":           {Body: jsonBody(s.T(), inNamespace(serviceDoc("web", nil), "b"))},
-		slicesPath:                                    listBody(s.T(), "EndpointSliceList"),
+		slicesPath: listBody(s.T(), "EndpointSliceList"),
 	})
 	res := callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "secrets"})
 	s.False(res.IsError, resultText(res))
 	s.Contains(checkText(res), "OK: Service secrets in namespace default")
 	s.Contains(checkText(res), "no selector")
 	s.Empty(api.requestsTo(svcPodsPath))
+}
 
-	res = callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "web", "namespace": "b"})
+func (s *serviceCheckTestSuite) TestHandlerExplicitNamespace() {
+	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{
+		"/api/v1/namespaces/b/services/web": {Body: jsonBody(s.T(), inNamespace(serviceDoc("web", nil), "b"))},
+		slicesPath:                          listBody(s.T(), "EndpointSliceList"),
+	})
+	res := callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "web", "namespace": "b"})
 	s.False(res.IsError, resultText(res))
 	s.Contains(resultText(res), "BROKEN: Service web in namespace b")
 }
