@@ -94,6 +94,7 @@ var loggedArgs = map[string][]loggedArg{
 		sameName(argSelector, "label_selector"),
 		sameName(argInt, "limit")),
 	ToolRolloutStatus: sameName(argString, "kind", "name", "namespace"),
+	ToolServiceCheck:  sameName(argString, "service", "namespace"),
 }
 
 // secretKeyParts are the lower-case fragments that mark a selector key as secret-bearing.

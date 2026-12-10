@@ -22,6 +22,7 @@ const (
 	ToolGetEvents     = "k8s_get_events"
 	ToolTop           = "k8s_top"
 	ToolRolloutStatus = "k8s_rollout_status"
+	ToolServiceCheck  = "k8s_service_check"
 )
 
 func init() {
@@ -146,6 +147,7 @@ func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 	server.AddTool(eventsTool(), ks.handleGetEvents)
 	server.AddTool(topTool(), ks.handleTop)
 	server.AddTool(rolloutTool(), ks.handleRolloutStatus)
+	server.AddTool(serviceCheckTool(), ks.handleServiceCheck)
 
 	return server
 }

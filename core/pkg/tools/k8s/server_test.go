@@ -77,10 +77,13 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 	s.Require().Contains(byName, ToolUseContext)
 	s.Require().Contains(byName, ToolAPIResources)
 	s.Require().Contains(byName, ToolGetResources)
-	for _, name := range []string{ToolDescribe, ToolGetLogs, ToolGetEvents, ToolTop, ToolRolloutStatus} {
+	for _, name := range []string{ToolDescribe, ToolGetLogs, ToolGetEvents, ToolTop, ToolRolloutStatus, ToolServiceCheck} {
 		s.Require().Contains(byName, name)
 	}
-	s.Len(byName, 9)
+	s.Len(byName, 10)
+	svcCheck, err := json.Marshal(byName[ToolServiceCheck].InputSchema)
+	s.Require().NoError(err)
+	s.Contains(string(svcCheck), `"required":["service"]`)
 	top, err := json.Marshal(byName[ToolTop].InputSchema)
 	s.Require().NoError(err)
 	for _, want := range []string{`"sort_by"`, `"cpu","memory","name"`, `"limit"`, `"minimum":-1`, `"containers"`} {
@@ -216,6 +219,7 @@ var diagnosticArgs = map[string]map[string]any{
 	ToolGetEvents:     {"object_kind": "pods", "object_name": "p"},
 	ToolTop:           {"target": "nodes"},
 	ToolRolloutStatus: {"kind": "deploy", "name": "d"},
+	ToolServiceCheck:  {"service": "web"},
 }
 
 func (s *serverTestSuite) TestHandlersReportClusterErrors() {
@@ -252,7 +256,7 @@ func (s *serverTestSuite) TestDiagnosticHandlersRejectMalformedArguments() {
 	ks := &k8sServer{cluster: &stubCluster{}, fmt: newTestFormatter(Options{})}
 	handlers := map[string]mcp.ToolHandler{
 		ToolDescribe: ks.handleDescribe, ToolGetLogs: ks.handleGetLogs, ToolGetEvents: ks.handleGetEvents,
-		ToolTop: ks.handleTop, ToolRolloutStatus: ks.handleRolloutStatus,
+		ToolTop: ks.handleTop, ToolRolloutStatus: ks.handleRolloutStatus, ToolServiceCheck: ks.handleServiceCheck,
 	}
 	for tool, handler := range handlers {
 		res, err := handler(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte("{")}})
@@ -304,6 +308,9 @@ func (s *serverTestSuite) TestArgumentErrorsAreInvalidArgument() {
 		{ToolRolloutStatus, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return k.handleRolloutStatus
 		}, `{"kind":"deployment"}`},
+		{ToolServiceCheck, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleServiceCheck
+		}, `{}`},
 		{ToolUseContext, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return k.handleUseContext
 		}, `{}`},

@@ -191,6 +191,18 @@ func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
 	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", Limit: -2}), "limit")
 }
 
+func (s *validationTestSuite) TestValidateServiceCheckArgs() {
+	s.NoError(validateServiceCheckArgs(serviceCheckArgs{Service: "web"}))
+	s.NoError(validateServiceCheckArgs(serviceCheckArgs{Service: "web", Namespace: "prod"}))
+	for _, a := range []serviceCheckArgs{{}, {Service: "A_B"}, {Service: "web", Namespace: "A_B"}} {
+		err := validateServiceCheckArgs(a)
+		s.Require().Error(err, a)
+		var apiErr *APIError
+		s.Require().ErrorAs(err, &apiErr)
+		s.Equal("InvalidArgument", apiErr.Reason)
+	}
+}
+
 func (s *validationTestSuite) TestValidateDescribeArgs() {
 	base := describeArgs{Kind: "nodes", Name: "n"}
 	s.NoError(validateDescribeArgs(base))

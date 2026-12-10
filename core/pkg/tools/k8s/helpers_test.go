@@ -229,7 +229,7 @@ func discoveryRoutes(t *testing.T) map[string]stubResponse {
 	return map[string]stubResponse{
 		"/api": {Body: `{"kind":"APIVersions","versions":["v1"]}`},
 		"/apis": {Body: jsonBody(t, map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{
-			group("apps", "v1"), group("events.k8s.io", "v1"), group("metrics.k8s.io", "v1beta1"), group("example.com", "v1"),
+			group("apps", "v1"), group("events.k8s.io", "v1"), group("discovery.k8s.io", "v1"), group("metrics.k8s.io", "v1beta1"), group("example.com", "v1"),
 		}})},
 		"/api/v1": list("v1",
 			apiResourceDoc("pods", "Pod", true, "po"),
@@ -239,6 +239,7 @@ func discoveryRoutes(t *testing.T) map[string]stubResponse {
 			apiResourceDoc("namespaces", "Namespace", false, "ns"),
 			apiResourceDoc("nodes", "Node", false, "no")),
 		"/apis/apps/v1":                list("apps/v1", apiResourceDoc("deployments", "Deployment", true, "deploy")),
+		"/apis/discovery.k8s.io/v1":    list("discovery.k8s.io/v1", apiResourceDoc("endpointslices", "EndpointSlice", true)),
 		"/apis/events.k8s.io/v1":       list("events.k8s.io/v1", apiResourceDoc("events", "Event", true)),
 		"/apis/metrics.k8s.io/v1beta1": list("metrics.k8s.io/v1beta1", apiResourceDoc("pods", "PodMetrics", true)),
 		"/apis/example.com/v1":         list("example.com/v1", apiResourceDoc("widgets", "Widget", true, "wd")),
