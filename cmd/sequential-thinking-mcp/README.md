@@ -1,102 +1,90 @@
-# Sequential Thinking MCP Server
+# Sequential Thinking MCP Server (`sequential-thinking-mcp`)
 
-An MCP server implementation in Go that provides a tool for dynamic and reflective problem-solving through a structured thinking process.
+An MCP server that gives an LLM a scratchpad for dynamic, reflective problem-solving. It stores no external state beyond the in-memory thought history of the running process; it does not "think" itself, it structures the model's own reasoning steps. Go port of the reference implementation.
 
-This is a Go port of the reference implementation.
+## What it provides
 
-## Features
+### Tool: `sequentialthinking`
 
-- Break down complex problems into manageable steps
-- Revise and refine thoughts as understanding deepens
-- Branch into alternative paths of reasoning
-- Adjust the total number of thoughts dynamically
-- Generate and verify solution hypotheses
+Walks through a problem step by step, allowing revision and branching.
 
-## Tool
+| Input | Type | Required | Description |
+|-------|------|----------|-------------|
+| `thought` | string | yes | The current thinking step |
+| `nextThoughtNeeded` | boolean | yes | Whether another thought step is needed |
+| `thoughtNumber` | integer | yes | Current thought number |
+| `totalThoughts` | integer | yes | Estimated total thoughts needed (may be adjusted up or down) |
+| `isRevision` | boolean | no | Whether this thought revises previous thinking |
+| `revisesThought` | integer | no | Which thought number is being reconsidered |
+| `branchFromThought` | integer | no | Thought number at which a branch starts |
+| `branchId` | string | no | Identifier of the branch |
+| `needsMoreThoughts` | boolean | no | Set when the estimate was too low |
 
-### sequentialthinking
-
-Facilitates a detailed, step-by-step thinking process for problem-solving and analysis.
-
-**Inputs:**
-- `thought` (string): The current thinking step
-- `nextThoughtNeeded` (boolean): Whether another thought step is needed
-- `thoughtNumber` (integer): Current thought number
-- `totalThoughts` (integer): Estimated total thoughts needed
-- `isRevision` (boolean, optional): Whether this revises previous thinking
-- `revisesThought` (integer, optional): Which thought is being reconsidered
-- `branchFromThought` (integer, optional): Branching point thought number
-- `branchId` (string, optional): Branch identifier
-- `needsMoreThoughts` (boolean, optional): If more thoughts are needed
-
-## Usage
-
-The Sequential Thinking tool is designed for:
-- Breaking down complex problems into steps
-- Planning and design with room for revision
-- Analysis that might need course correction
-- Problems where the full scope might not be clear initially
-- Tasks that need to maintain context over multiple steps
-- Situations where irrelevant information needs to be filtered out
-
-To disable logging of thought information to standard error, set the environment variable: `DISABLE_THOUGHT_LOGGING` to `true`.
+The response is JSON with `thoughtNumber`, `totalThoughts`, `nextThoughtNeeded`, `branches` (known branch IDs) and `thoughtHistoryLength`. Good for: breaking down complex problems, planning with room for revision, analysis that may need course correction, tasks where the full scope is unclear at the start, and filtering out irrelevant information over several steps.
 
 ## Installation
 
+From the repository root (requires Go 1.24+):
+
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/sequential-thinking-mcp@latest
+make install SERVERS=sequential-thinking-mcp                  # -> $HOME/.local/bin/sequential-thinking-mcp
+make install SERVERS=sequential-thinking-mcp BINDIR=/usr/local/bin SUDO=sudo   # custom location
 ```
+
+`BINDIR` defaults to `$HOME/.local/bin`; it is created if missing and a hint is printed if it is not in your `PATH`. See the [top-level README](../../README.md#installation) for details.
+
+Alternatively, with the Go toolchain only: `go install github.com/aqua777/mcp-servers/cmd/sequential-thinking-mcp@latest` (installs into `$(go env GOBIN)` or `$(go env GOPATH)/bin`).
+
+### Uninstallation
+
+```bash
+make uninstall SERVERS=sequential-thinking-mcp                # use the same BINDIR/SUDO as for install
+```
+
+## Configuration
+
+| Env Var | Description |
+|---------|-------------|
+| `DISABLE_THOUGHT_LOGGING` | Set to `true` to stop logging each thought to standard error |
+
+No command-line flags (other than `--help`).
 
 ## Usage
 
 ```bash
-# Build
-go build -o /tmp/sequential-thinking-mcp ./cmd/sequential-thinking-mcp
-
-# Run
-/tmp/sequential-thinking-mcp
-
-# Run with thought logging disabled
-DISABLE_THOUGHT_LOGGING=true /tmp/sequential-thinking-mcp
+sequential-thinking-mcp
+DISABLE_THOUGHT_LOGGING=true sequential-thinking-mcp
 ```
 
-## IDE Configuration
+## MCP client configuration
 
-Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude Desktop / Claude Code):
+Register the installed binary with your MCP client. Using the bare name relies on `PATH`; GUI clients (e.g. Claude Desktop) often do not inherit your shell `PATH`, so use the absolute path (e.g. `/Users/you/.local/bin/sequential-thinking-mcp`) there.
 
+Claude Code:
+```bash
+claude mcp add sequential-thinking -- sequential-thinking-mcp
+```
+
+`mcp_config.json` (Windsurf) / `claude_desktop_config.json` (Claude Desktop):
 ```json
 {
   "mcpServers": {
     "sequential-thinking": {
-      "command": "/tmp/sequential-thinking-mcp",
+      "command": "sequential-thinking-mcp",
       "args": []
     }
   }
 }
 ```
 
-To suppress thought logging in the IDE terminal:
-
-```json
-{
-  "mcpServers": {
-    "sequential-thinking": {
-      "command": "/tmp/sequential-thinking-mcp",
-      "args": [],
-      "env": {
-        "DISABLE_THOUGHT_LOGGING": "true"
-      }
-    }
-  }
-}
-```
+To suppress thought logging: add `"env": {"DISABLE_THOUGHT_LOGGING": "true"}` (Claude Code: `claude mcp add sequential-thinking -e DISABLE_THOUGHT_LOGGING=true -- sequential-thinking-mcp`).
 
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/sequential-thinking-mcp
+npx @modelcontextprotocol/inspector sequential-thinking-mcp
 ```
 
 ## Examples
 
-See [`../../examples/sequential-thinking-mcp`](../../examples/sequential-thinking-mcp) for a demo of interacting with this server using the Go MCP SDK.
+See [`examples/sequential-thinking-mcp`](../../examples/sequential-thinking-mcp) for a demo of interacting with this server using the Go MCP SDK.

@@ -51,15 +51,54 @@ The four HTTP flags are ignored with a warning on stderr when `--transport stdio
 
 Every tool except `k8s_use_context` is annotated `readOnlyHint: true`. Every response carries the active context and cluster.
 
-## Usage
+## Installation
+
+From the repository root (requires Go 1.24+):
 
 ```bash
-go build -o /tmp/k8s-mcp ./cmd/k8s-mcp
-/tmp/k8s-mcp --ai-mode
-/tmp/k8s-mcp --kubeconfig ~/.kube/config --context staging --allowed-namespaces web,api
+make install SERVERS=k8s-mcp                  # -> $HOME/.local/bin/k8s-mcp
+make install SERVERS=k8s-mcp BINDIR=/usr/local/bin SUDO=sudo   # custom location
+```
 
-# Register with Claude Code (stdio: the agent spawns the server)
-claude mcp add k8s -- /tmp/k8s-mcp --ai-mode
+`BINDIR` defaults to `$HOME/.local/bin`; it is created if missing and a hint is printed if it is not in your `PATH`. See the [top-level README](../../README.md#installation) for details.
+
+Alternatively, with the Go toolchain only: `go install github.com/aqua777/mcp-servers/cmd/k8s-mcp@latest` (installs into `$(go env GOBIN)` or `$(go env GOPATH)/bin`).
+
+### Uninstallation
+
+```bash
+make uninstall SERVERS=k8s-mcp                # use the same BINDIR/SUDO as for install
+```
+
+## Usage
+
+Prerequisite: a working kubeconfig (`~/.kube/config` or `KUBECONFIG`) for the cluster you want to inspect.
+
+```bash
+k8s-mcp --ai-mode                                  # current kubeconfig context
+k8s-mcp --kubeconfig ~/.kube/config --context staging --allowed-namespaces web,api
+```
+
+### MCP client configuration (stdio)
+
+```bash
+# Claude Code: the agent spawns the server
+claude mcp add k8s -- k8s-mcp --ai-mode
+```
+
+`mcp_config.json` (Windsurf) / `claude_desktop_config.json` (Claude Desktop); GUI clients often do not inherit your shell `PATH`, so use the absolute path to the binary:
+```json
+{
+  "mcpServers": {
+    "k8s": { "command": "k8s-mcp", "args": ["--ai-mode"] }
+  }
+}
+```
+
+### MCP Inspector
+
+```bash
+npx @modelcontextprotocol/inspector k8s-mcp --ai-mode
 ```
 
 ### HTTP mode
@@ -68,7 +107,7 @@ Start the server first, then point the agent at it:
 
 ```bash
 # Prefer the environment variable: see the security notes below
-K8S_MCP_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --listen 127.0.0.1:8080 --ai-mode
+K8S_MCP_AUTH_TOKEN=s3cret k8s-mcp --transport http --listen 127.0.0.1:8080 --ai-mode
 
 # Register with Claude Code (http: the agent connects to the running server)
 claude mcp add --transport http k8s http://127.0.0.1:8080/mcp --header "Authorization: Bearer s3cret"

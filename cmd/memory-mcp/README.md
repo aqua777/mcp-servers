@@ -1,84 +1,94 @@
-# Memory MCP Server (Golang)
+# Memory MCP Server (`memory-mcp`)
 
-This is a Golang implementation of the Memory MCP Server, designed to mirror the reference TypeScript implementation. It provides a simple knowledge graph structure with entities, relations, and observations, stored in a JSONL file.
+An MCP server that gives an LLM persistent memory across conversations, as a simple **knowledge graph** stored in a local JSONL file. It mirrors the reference TypeScript implementation.
 
-## Features
-- File-based storage using `.jsonl` (with automatic migration from legacy `.json` files)
-- Full CRUD operations for Entities, Relations, and Observations
+## What it provides
 
-## Configuration
-You can specify the memory file path using the `krait` flags or environment variables:
-- **Flag**: `--memory-file-path` or `-m` (e.g. `./memory --memory-file-path /path/to/memory.jsonl`)
-- **Environment Variable**: `MEMORY_FILE_PATH`
-- **Default**: If neither is provided, it defaults to `memory.jsonl` in the executable's directory.
+The graph consists of:
+- **Entities** — named nodes with a type (e.g. `John_Smith`, `person`).
+- **Relations** — directed, active-voice links between entities (e.g. `John_Smith works_at Acme`).
+- **Observations** — atomic facts attached to an entity (e.g. "Prefers dark mode").
 
-## Tools Exposed
-- `create_entities`: Create multiple new entities.
-- `create_relations`: Create multiple new relations between entities.
-- `add_observations`: Add new observations to existing entities.
-- `delete_entities`: Delete multiple entities and their associated relations.
-- `delete_observations`: Delete specific observations from entities.
-- `delete_relations`: Delete multiple relations from the knowledge graph.
-- `read_graph`: Read the entire knowledge graph.
-- `search_nodes`: Search for nodes based on a text query.
-- `open_nodes`: Open specific nodes by their names.
+### Tools
+
+| Tool | Description |
+|------|-------------|
+| `create_entities` | Create multiple new entities (name, type, observations) |
+| `create_relations` | Create multiple new relations (`from`, `to`, `relationType`) |
+| `add_observations` | Add observations to existing entities |
+| `delete_entities` | Delete entities and all their relations |
+| `delete_observations` | Delete specific observations from entities |
+| `delete_relations` | Delete specific relations |
+| `read_graph` | Return the entire knowledge graph |
+| `search_nodes` | Search entity names, types and observations for a text query |
+| `open_nodes` | Return specific entities by name |
+
+Data is stored one JSON record per line in a `.jsonl` file; a legacy `.json` file is migrated automatically.
 
 ## Installation
 
+From the repository root (requires Go 1.24+):
+
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/memory-mcp@latest
+make install SERVERS=memory-mcp                  # -> $HOME/.local/bin/memory-mcp
+make install SERVERS=memory-mcp BINDIR=/usr/local/bin SUDO=sudo   # custom location
 ```
+
+`BINDIR` defaults to `$HOME/.local/bin`; it is created if missing and a hint is printed if it is not in your `PATH`. See the [top-level README](../../README.md#installation) for details.
+
+Alternatively, with the Go toolchain only: `go install github.com/aqua777/mcp-servers/cmd/memory-mcp@latest` (installs into `$(go env GOBIN)` or `$(go env GOPATH)/bin`).
+
+### Uninstallation
+
+```bash
+make uninstall SERVERS=memory-mcp                # use the same BINDIR/SUDO as for install
+```
+
+## Configuration
+
+| Flag | Short | Env Var | Default |
+|------|-------|---------|---------|
+| `--memory-file-path` | `-m` | `MEMORY_FILE_PATH` | `memory.jsonl` in the **executable's directory** |
+
+> ⚠️ When installed with `make install`, the default location is next to the binary (`~/.local/bin/memory.jsonl`). Set an explicit path to keep the data in a proper place (and to keep it when you uninstall/reinstall), e.g. `~/.local/share/mcp-memory/memory.jsonl`. `make uninstall` removes only the binary, never the data file.
 
 ## Usage
 
 ```bash
-# Build
-go build -o /tmp/memory-mcp ./cmd/memory-mcp
-
-# Run with default storage location (memory.jsonl next to binary)
-/tmp/memory-mcp
-
-# Run with explicit file path
-/tmp/memory-mcp --memory-file-path /tmp/mcp-memory.jsonl
+memory-mcp                                              # default file next to the binary
+memory-mcp --memory-file-path ~/.local/share/mcp-memory/memory.jsonl
+MEMORY_FILE_PATH=/tmp/mcp-memory.jsonl memory-mcp
 ```
 
-## IDE Configuration
+## MCP client configuration
 
-Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude Desktop / Claude Code):
+Register the installed binary with your MCP client. Using the bare name relies on `PATH`; GUI clients (e.g. Claude Desktop) often do not inherit your shell `PATH`, so use the absolute path (e.g. `/Users/you/.local/bin/memory-mcp`) there.
 
+Claude Code:
+```bash
+claude mcp add memory -- memory-mcp --memory-file-path /path/to/memory.jsonl
+```
+
+`mcp_config.json` (Windsurf) / `claude_desktop_config.json` (Claude Desktop):
 ```json
 {
   "mcpServers": {
     "memory": {
-      "command": "/tmp/memory-mcp",
+      "command": "memory-mcp",
       "args": ["--memory-file-path", "/path/to/memory.jsonl"]
     }
   }
 }
 ```
 
-Or via environment variable:
-
-```json
-{
-  "mcpServers": {
-    "memory": {
-      "command": "/tmp/memory-mcp",
-      "args": [],
-      "env": {
-        "MEMORY_FILE_PATH": "/path/to/memory.jsonl"
-      }
-    }
-  }
-}
-```
+Or via the environment: `"env": {"MEMORY_FILE_PATH": "/path/to/memory.jsonl"}` (Claude Code: `claude mcp add memory -e MEMORY_FILE_PATH=/path/to/memory.jsonl -- memory-mcp`).
 
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/memory-mcp
+npx @modelcontextprotocol/inspector memory-mcp
 ```
 
 ## Examples
 
-See [`../../examples/memory-mcp`](../../examples/memory-mcp) for a demo of interacting with this server using the Go MCP SDK.
+See [`examples/memory-mcp`](../../examples/memory-mcp) for a demo of interacting with this server using the Go MCP SDK.
