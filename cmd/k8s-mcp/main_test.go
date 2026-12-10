@@ -32,7 +32,7 @@ func TestMainTestSuite(t *testing.T) {
 
 var flagEnvVars = []string{
 	"K8S_CONTEXT", "K8S_ALLOWED_CONTEXTS", "K8S_ALLOWED_NAMESPACES", "K8S_OUTPUT_FORMAT",
-	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT", "K8S_TRANSPORT", "K8S_LISTEN", "K8S_AUTH_TOKEN",
+	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT", "K8S_TRANSPORT", "K8S_LISTEN", "K8S_AUTH_TOKEN", "K8S_SESSION_TIMEOUT",
 }
 
 // SetupTest clears krait state and any ambient K8S_* variables.
@@ -254,6 +254,132 @@ func (s *MainTestSuite) TestKlogNeverReachesStdout() {
 
 	// Restore klog's default sink for later tests.
 	klog.SetOutput(origErr)
+}
+
+// captureStd runs fn with os.Stdout and os.Stderr replaced by pipes and returns
+// what was written to each.
+func captureStd(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	origOut, origErr := os.Stdout, os.Stderr
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outR.Close()
+	defer errR.Close()
+	drain := func(r *os.File) chan []byte {
+		ch := make(chan []byte, 1)
+		go func() { b, _ := io.ReadAll(r); ch <- b }()
+		return ch
+	}
+	outCh, errCh := drain(outR), drain(errR)
+	os.Stdout, os.Stderr = outW, errW
+	func() {
+		defer func() {
+			os.Stdout, os.Stderr = origOut, origErr
+			_ = outW.Close()
+			_ = errW.Close()
+		}()
+		fn()
+	}()
+	o, e := <-outCh, <-errCh
+	return string(o), string(e)
+}
+
+// warnings runs the real command line with args and returns the count and text
+// written by warnIgnoredHTTPFlags.
+func (s *MainTestSuite) warnings(args ...string) (int, string) {
+	var (
+		n   int
+		buf bytes.Buffer
+	)
+	s.Require().NoError(newAppWithArgs(args, func([]string) error {
+		n = warnIgnoredHTTPFlags(&buf)
+		return nil
+	}))
+	return n, buf.String()
+}
+
+func (s *MainTestSuite) TestWarnIgnoredHTTPFlags() {
+	n, text := s.warnings()
+	s.Zero(n)
+	s.Empty(text)
+
+	n, text = s.warnings("--listen", ":9999")
+	s.Equal(1, n)
+	s.Contains(text, "--listen")
+	s.Contains(text, "ignored in stdio mode")
+
+	n, text = s.warnings("--listen", ":9999", "--auth-token", "x", "--session-timeout", "1m")
+	s.Equal(3, n)
+	s.Equal(3, strings.Count(text, "ignored in stdio mode"))
+	for _, flag := range []string{"--listen", "--auth-token", "--session-timeout"} {
+		s.Contains(text, flag)
+	}
+
+	s.T().Setenv("K8S_AUTH_TOKEN", "from-env")
+	n, _ = s.warnings()
+	s.Equal(1, n, "env-supplied values count as supplied")
+}
+
+func (s *MainTestSuite) TestStdioWithHTTPFlagsWarnsAndStillServes() {
+	called := false
+	orig := runStdio
+	runStdio = func(context.Context, string, any) error {
+		called = true
+		return nil
+	}
+	s.T().Cleanup(func() { runStdio = orig })
+
+	var err error
+	stdout, stderr := captureStd(s.T(), func() {
+		err = newAppWithArgs([]string{"--transport", "stdio", "--auth-token", "x"}, func([]string) error {
+			return serveTransport(context.Background(), k8stools.Options{})
+		})
+	})
+	s.Require().NoError(err)
+	s.True(called, "stdio server must still run")
+	s.Empty(stdout)
+	s.Equal(1, strings.Count(stderr, "ignored in stdio mode"))
+	s.Contains(stderr, "--auth-token")
+}
+
+func (s *MainTestSuite) TestHTTPModeEmitsNoIgnoredFlagWarning() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var err error
+	stdout, stderr := captureStd(s.T(), func() {
+		err = newAppWithArgs([]string{"--transport", "http", "--listen", "127.0.0.1:0", "--auth-token", "x", "--session-timeout", "1m"}, func([]string) error {
+			return serveTransport(ctx, k8stools.Options{})
+		})
+	})
+	s.Require().NoError(err)
+	s.Empty(stdout)
+	s.NotContains(stderr, "ignored in stdio mode")
+}
+
+// TestHTTPModeLogsGoToStderr covers the stderr discipline: with klog redirected
+// as runK8sServer does, klog and the HTTP server's own log output reach stderr
+// and nothing reaches stdout.
+func (s *MainTestSuite) TestHTTPModeLogsGoToStderr() {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var err error
+	stdout, stderr := captureStd(s.T(), func() {
+		redirectKlog(os.Stderr)
+		klog.Info("klog line in http mode")
+		klog.Flush()
+		err = runHTTPServer(ctx, httpConfig{Listen: "127.0.0.1:0", SessionTimeout: time.Minute}, k8stools.Options{})
+	})
+	klog.SetOutput(os.Stderr)
+	s.Require().NoError(err)
+	s.Empty(stdout)
+	s.Contains(stderr, "klog line in http mode")
+	s.Contains(stderr, "serving Streamable HTTP")
 }
 
 var markdownLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)

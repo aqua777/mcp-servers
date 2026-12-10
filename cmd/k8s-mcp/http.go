@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -89,17 +90,25 @@ func isLoopbackListen(listen string) (bool, error) {
 	return ip != nil && ip.IsLoopback(), nil
 }
 
-// httpConfigFromFlags builds the HTTP configuration from the --listen and
-// --auth-token flag values, resolving unset values to 127.0.0.1:8080 and no
-// token, and applies validateHTTPConfig. The session timeout is the constant
-// defaultSessionTimeout.
+// httpConfigFromFlags builds the HTTP configuration from the --listen,
+// --auth-token and --session-timeout flag values, resolving unset values to
+// 127.0.0.1:8080, no token and 30m respectively, and applies validateHTTPConfig.
 //
-// Errors: --listen unparsable; anything validateHTTPConfig rejects.
+// Errors: --listen unparsable; --session-timeout not a positive Go duration;
+//
+//	anything validateHTTPConfig rejects.
 func httpConfigFromFlags() (httpConfig, error) {
+	timeout, err := parsePositiveDuration("session-timeout", krait.GetString(keySessionTimeout))
+	if err != nil {
+		return httpConfig{}, err
+	}
+	if timeout == 0 {
+		timeout = defaultSessionTimeout
+	}
 	cfg := httpConfig{
 		Listen:         krait.GetString(keyListen),
 		Token:          krait.GetString(keyAuthToken),
-		SessionTimeout: defaultSessionTimeout,
+		SessionTimeout: timeout,
 	}
 	if cfg.Listen == "" {
 		cfg.Listen = defaultListen
@@ -108,6 +117,29 @@ func httpConfigFromFlags() (httpConfig, error) {
 		return httpConfig{}, err
 	}
 	return cfg, nil
+}
+
+// httpOnlyFlags lists the flags that only apply to HTTP mode, in warning order.
+var httpOnlyFlags = []struct{ name, key string }{
+	{"listen", keyListen},
+	{"auth-token", keyAuthToken},
+	{"session-timeout", keySessionTimeout},
+}
+
+// warnIgnoredHTTPFlags writes one warning line per HTTP-only flag that was
+// supplied (non-empty value) while the transport is stdio.
+//
+// Args:    w: destination (os.Stderr in production).
+// Returns: the number of warnings written. Never fails.
+func warnIgnoredHTTPFlags(w io.Writer) int {
+	warnings := 0
+	for _, f := range httpOnlyFlags {
+		if krait.GetString(f.key) != "" {
+			fmt.Fprintf(w, "warning: --%s is ignored in stdio mode (it only applies with --transport http)\n", f.name)
+			warnings++
+		}
+	}
+	return warnings
 }
 
 // validateHTTPConfig enforces the exposure rule.

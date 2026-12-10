@@ -127,6 +127,30 @@ func (s *ConfigTestSuite) TestHTTPConfigFromEnv() {
 	s.Equal("from-env", cfg.Token)
 }
 
+func (s *ConfigTestSuite) TestSessionTimeoutFlag() {
+	for raw, want := range map[string]time.Duration{"90s": 90 * time.Second, "2h": 2 * time.Hour} {
+		cfg, err := s.configFor("--session-timeout", raw)
+		s.Require().NoError(err, raw)
+		s.Equal(want, cfg.SessionTimeout)
+	}
+	for _, raw := range []string{"0", "-5s", "abc", "10"} {
+		_, err := s.configFor("--session-timeout=" + raw)
+		s.Require().Error(err, raw)
+		s.Contains(err.Error(), "--session-timeout", raw)
+	}
+}
+
+func (s *ConfigTestSuite) TestSessionTimeoutFromEnv() {
+	s.T().Setenv("K8S_SESSION_TIMEOUT", "45s")
+	cfg, err := s.configFor()
+	s.Require().NoError(err)
+	s.Equal(45*time.Second, cfg.SessionTimeout)
+
+	s.T().Setenv("K8S_SESSION_TIMEOUT", "0")
+	_, err = s.configFor()
+	s.Error(err)
+}
+
 // AuthTestSuite covers bearerAuth and the mux routing.
 type AuthTestSuite struct {
 	suite.Suite
@@ -530,5 +554,143 @@ func (s *ServeTestSuite) TestRunHTTPServerServesAndStopsOnCancel() {
 		s.NoError(err)
 	case <-time.After(10 * time.Second):
 		s.FailNow("server did not stop")
+	}
+}
+
+// LifecycleTestSuite drives the real MCP handler with raw HTTP requests to
+// observe session expiry, the Host-header guard and shutdown with open streams.
+type LifecycleTestSuite struct {
+	suite.Suite
+	base string
+}
+
+func TestLifecycleTestSuite(t *testing.T) {
+	suite.Run(t, new(LifecycleTestSuite))
+}
+
+const (
+	initializeBody  = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	initializedBody = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	pingBody        = `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+)
+
+// newHandler builds the real MCP handler behind the mux against a fake API server.
+func (s *LifecycleTestSuite) newHandler(timeout time.Duration) http.Handler {
+	api := newAPIRecorder(s.T())
+	opts := k8stools.Options{Kubeconfig: writeKubeconfig(s.T(), api.URL)}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return newHTTPMux(newMCPHandler(context.Background(), opts, timeout, logger), testToken)
+}
+
+// start serves the handler on a loopback httptest server.
+func (s *LifecycleTestSuite) start(timeout time.Duration) {
+	server := httptest.NewServer(s.newHandler(timeout))
+	s.T().Cleanup(server.Close)
+	s.base = server.URL
+}
+
+// do sends an authenticated request; host overrides the Host header when set.
+func (s *LifecycleTestSuite) do(method, body, sessionID, host string) *http.Response {
+	req, err := http.NewRequest(method, s.base+"/mcp", strings.NewReader(body))
+	s.Require().NoError(err)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	if method == http.MethodGet {
+		req.Header.Set("Accept", "text/event-stream")
+	} else {
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
+	if sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", sessionID)
+	}
+	if host != "" {
+		req.Host = host
+	}
+	resp, err := http.DefaultClient.Do(req)
+	s.Require().NoError(err)
+	return resp
+}
+
+// status sends a request and returns its status code after draining the body.
+func (s *LifecycleTestSuite) status(body, sessionID, host string) int {
+	resp := s.do(http.MethodPost, body, sessionID, host)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+// initialize opens a session and returns its ID.
+func (s *LifecycleTestSuite) initialize(host string) string {
+	resp := s.do(http.MethodPost, initializeBody, "", host)
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	s.Require().Equal(http.StatusOK, resp.StatusCode)
+	id := resp.Header.Get("Mcp-Session-Id")
+	s.Require().NotEmpty(id)
+	s.Equal(http.StatusAccepted, s.status(initializedBody, id, host))
+	return id
+}
+
+func (s *LifecycleTestSuite) TestIdleSessionExpires() {
+	s.start(200 * time.Millisecond)
+	id := s.initialize("")
+	s.Equal(http.StatusOK, s.status(pingBody, id, ""))
+
+	time.Sleep(500 * time.Millisecond)
+
+	s.Equal(http.StatusNotFound, s.status(pingBody, id, ""), "idle session must be gone")
+	s.NotEmpty(s.initialize(""), "a fresh session works")
+}
+
+func (s *LifecycleTestSuite) TestActiveSessionStaysAlive() {
+	s.start(400 * time.Millisecond)
+	id := s.initialize("")
+	for i := 0; i < 6; i++ {
+		time.Sleep(150 * time.Millisecond)
+		s.Equal(http.StatusOK, s.status(pingBody, id, ""), "request %d", i)
+	}
+}
+
+func (s *LifecycleTestSuite) TestHostGuardRejectsForeignHost() {
+	s.start(time.Minute)
+
+	resp := s.do(http.MethodPost, initializeBody, "", "evil.example")
+	defer resp.Body.Close()
+	s.Equal(http.StatusForbidden, resp.StatusCode, "guard applies even with a valid token")
+	s.Empty(resp.Header.Get("Mcp-Session-Id"), "no session may be created")
+	bogus := s.do(http.MethodPost, initializeBody, "rejected-session-id", "")
+	defer bogus.Body.Close()
+	s.NotEqual(http.StatusOK, bogus.StatusCode, "unknown session id must not be accepted")
+
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(s.base, "http://"))
+	s.Require().NoError(err)
+	for _, host := range []string{"127.0.0.1:" + port, "localhost:" + port} {
+		s.NotEmpty(s.initialize(host), host)
+	}
+}
+
+func (s *LifecycleTestSuite) TestShutdownWithOpenEventStream() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serveHTTP(ctx, ln, s.newHandler(time.Minute)) }()
+	s.base = "http://" + ln.Addr().String()
+
+	id := s.initialize("")
+	stream := s.do(http.MethodGet, "", id, "")
+	defer stream.Body.Close()
+	s.Require().Equal(http.StatusOK, stream.StatusCode)
+	s.Require().Contains(stream.Header.Get("Content-Type"), "text/event-stream")
+
+	begin := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		s.NoError(err)
+		s.Less(time.Since(begin), shutdownGrace+2*time.Second)
+	case <-time.After(shutdownGrace + 3*time.Second):
+		s.Fail("open event stream blocked shutdown")
 	}
 }

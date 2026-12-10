@@ -35,6 +35,7 @@ const (
 	keyTransport         = "app.transport"
 	keyListen            = "app.listen"
 	keyAuthToken         = "app.auth-token"
+	keySessionTimeout    = "app.session-timeout"
 )
 
 // splitList flattens repeated and comma-separated values into a single list,
@@ -170,6 +171,7 @@ func serveTransport(ctx context.Context, opts k8stools.Options) error {
 		}
 		return runHTTPServer(ctx, cfg, opts)
 	}
+	warnIgnoredHTTPFlags(os.Stderr)
 	return runStdio(ctx, common.MCP_K8s, opts)
 }
 
@@ -189,6 +191,7 @@ func newApp(run func([]string) error) *krait.Command {
 		WithString(keyTransport, "Transport: stdio or http", "transport", "K8S_TRANSPORT", transportStdio).
 		WithString(keyListen, "HTTP bind address, HTTP mode only (default 127.0.0.1:8080); non-loopback addresses require --auth-token", "listen", "K8S_LISTEN").
 		WithString(keyAuthToken, "Bearer token for HTTP mode; prefer K8S_AUTH_TOKEN, command-line values are visible in the process list", "auth-token", "K8S_AUTH_TOKEN").
+		WithString(keySessionTimeout, "Idle MCP session expiry, HTTP mode only, Go duration such as 90s or 2h (default 30m)", "session-timeout", "K8S_SESSION_TIMEOUT").
 		WithRun(run)
 }
 
