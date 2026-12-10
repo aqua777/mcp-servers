@@ -163,3 +163,16 @@ func (s *describeTestSuite) TestDeploymentChildFailuresAreReported() {
 		s.True(res.IsError, failing)
 	}
 }
+
+func (s *describeTestSuite) TestNamespaceNotAllowedAndChildListError() {
+	cs, _ := serveTools(s.T(), Options{AllowedNamespaces: []string{"default"}}, map[string]stubResponse{
+		"/apis/apps/v1/namespaces/default/deployments/web": {Body: jsonBody(s.T(), objDoc("Deployment", "web", "d1", ""))},
+		"/apis/apps/v1/namespaces/default/replicasets":     {Status: 403, Body: statusBody(403, "Forbidden", "no rs")},
+	})
+	res := callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "pods", "name": "web-1", "namespace": "other"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "not allowed")
+	res = callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "Forbidden")
+}

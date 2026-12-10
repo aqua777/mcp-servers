@@ -208,3 +208,11 @@ func (s *logsTestSuite) TestTruncateLogTail() {
 		s.Equal(tc.omitted, omitted, tc.name)
 	}
 }
+
+func (s *logsTestSuite) TestLogStreamErrorIsReported() {
+	call, _ := s.serve(Options{}, podWithContainers(s.T(), []string{"app"}, nil, nil),
+		stubResponse{Status: 403, Body: statusBody(403, "Forbidden", "no logs")})
+	text, isErr := call(map[string]any{"pod": "web-1"})
+	s.True(isErr)
+	s.Contains(text, "Forbidden")
+}

@@ -53,7 +53,8 @@ func parseOptions(opts any) (Options, error) {
 //
 // Args:
 //
-//	ctx:  lifetime of the server.
+//	ctx:  accepted for the factory signature; unused. In-flight API calls are
+//	      cancelled through each request's own context (see state.yaml).
 //	opts: nil or an Options value. Any other type is rejected.
 //
 // Returns: the configured *mcp.Server, holding its own cluster state.
@@ -127,7 +128,7 @@ func newServerWith(cluster Cluster, f *formatter, opts Options) *mcp.Server {
 				"field_selector": map[string]any{"type": "string", "description": "Field selector, e.g. status.phase=Running"},
 				"limit":          map[string]any{"type": "integer", "minimum": 0, "description": "Maximum number of items; 0 means no limit"},
 				"continue":       map[string]any{"type": "string", "description": "Continue token from a previous limited call"},
-				"output":         map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (table, default) or full (cleaned object; requires name)"},
+				"output":         map[string]any{"type": "string", "enum": []string{outputSummary, outputFull}, "description": "summary (table, default) or full (cleaned objects; works for a single object or a list)"},
 				"format":         map[string]any{"type": "string", "enum": []string{formatText, formatJSON}, "description": "Response format"},
 			},
 			"required": []string{"kind"},

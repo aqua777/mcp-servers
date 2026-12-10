@@ -191,7 +191,7 @@ func (c *stubCluster) Metrics(context.Context, MetricsRequest) (*MetricsResult, 
 	return nil, c.ctxErr
 }
 
-// diagnosticArgs are valid arguments for each Phase 3 tool.
+// diagnosticArgs are valid arguments for each diagnostic tool.
 var diagnosticArgs = map[string]map[string]any{
 	ToolDescribe:      {"kind": "pods", "name": "p"},
 	ToolGetLogs:       {"pod": "p"},

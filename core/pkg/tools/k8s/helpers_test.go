@@ -28,6 +28,10 @@ import (
 //  2. handler branches that handle formatter.ok marshal failures: the context
 //     tools only pass JSON-encodable data. The marshal failure itself is tested
 //     directly on the formatter.
+//     The same applies to every other handler's formatter.ok failure branch
+//     (resources, describe, logs, kinds, rollout, server): their data is always
+//     JSON-encodable, so those branches and the json.MarshalIndent failures in
+//     resources.go fetch cannot be reached.
 //  3. The exec-plugin credential flow is covered by a stub script, but plugin
 //     stderr routing to the process stderr is verified manually.
 //  4. HOME override for ~/.kube/config cannot be exercised because

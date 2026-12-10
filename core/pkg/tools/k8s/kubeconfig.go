@@ -22,7 +22,7 @@ const defaultNamespace = "default"
 // wrapped with readOnlyTransport.
 type clientSet struct {
 	info      ContextInfo
-	restCfg   *rest.Config
+	restCfg   *rest.Config // retained for tests that assert the produced rest.Config
 	typed     kubernetes.Interface
 	dynamic   dynamic.Interface
 	discovery discovery.DiscoveryInterface

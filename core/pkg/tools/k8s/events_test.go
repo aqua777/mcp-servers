@@ -102,6 +102,14 @@ func (s *eventsTestSuite) TestEventTimeFallbackOrder() {
 	s.Equal(at(3), eventTime(&e))
 	e.LastTimestamp = metav1.NewTime(at(4))
 	s.Equal(at(4), eventTime(&e))
+
+	// Precedence, not recency: a later FirstTimestamp loses to an earlier EventTime.
+	var p corev1.Event
+	p.FirstTimestamp = metav1.NewTime(at(9))
+	p.EventTime = metav1.NewMicroTime(at(5))
+	s.Equal(at(5), eventTime(&p))
+	p.LastTimestamp = metav1.NewTime(at(2))
+	s.Equal(at(2), eventTime(&p))
 }
 
 func (s *eventsTestSuite) TestJSONFormatAndCount() {

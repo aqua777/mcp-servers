@@ -123,6 +123,7 @@ func (s *rolloutTestSuite) TestHandlerRejectsPodKindWithoutFetching() {
 	s.True(res.IsError)
 	s.Contains(resultText(res), "Deployment, StatefulSet and DaemonSet")
 	s.Empty(api.requestsTo("/api/v1/namespaces/default/pods/web-1"))
+	s.Empty(api.requestsTo("/apis/apps/v1/namespaces/default/deployments/web-1"))
 }
 
 func (s *rolloutTestSuite) TestHandlerErrorsAndScope() {

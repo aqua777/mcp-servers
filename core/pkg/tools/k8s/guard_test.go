@@ -84,6 +84,9 @@ func (s *guardTestSuite) TestGuardInstalledOnEveryClient() {
 	s.Require().True(ok)
 	s.Error(rc.Post().AbsPath("/x").Do(ctx).Error())
 
+	// The metrics path uses the typed client's REST client; it must be guarded too.
+	s.Error(cs.typed.CoreV1().RESTClient().Post().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").Do(ctx).Error())
+
 	httpClient, err := rest.HTTPClientFor(cs.restCfg)
 	s.Require().NoError(err)
 	_, err = httpClient.Post(api.URL+"/api", "text/plain", strings.NewReader("x"))

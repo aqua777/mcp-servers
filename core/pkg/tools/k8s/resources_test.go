@@ -576,3 +576,16 @@ func (s *resourcesTestSuite) TestHandlerScopeErrors() {
 		s.NotContains(r.Path, "/nodes")
 	}
 }
+
+func (s *resourcesTestSuite) TestHandlerFullOutputAPIErrors() {
+	cs, _ := s.serve(Options{}, map[string]stubResponse{
+		"/api/v1/namespaces/default/pods":       {Status: 403, Body: statusBody(403, "Forbidden", "no list")},
+		"/api/v1/namespaces/default/pods/web-1": {Status: 404, Body: statusBody(404, "NotFound", "gone")},
+	})
+	res := callTool(s.T(), cs, ToolGetResources, map[string]any{"kind": "pods", "output": "full"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "Forbidden")
+	res = callTool(s.T(), cs, ToolGetResources, map[string]any{"kind": "pods", "name": "web-1", "output": "full"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "NotFound")
+}
