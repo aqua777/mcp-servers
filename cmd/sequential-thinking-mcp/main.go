@@ -15,7 +15,7 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--help" {
 		fmt.Println("Sequential Thinking MCP Server")
-		fmt.Println("Usage: sequentialthinking")
+		fmt.Println("Usage: sequential-thinking-mcp")
 		return
 	}
 

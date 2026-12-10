@@ -173,7 +173,7 @@ func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
 	state := NewServerState()
 
 	server := mcp.NewServer(&mcp.Implementation{
-		Name:    "sequential-thinking-server",
+		Name:    "mcp-sequential-thinking",
 		Version: "0.2.0",
 	}, &mcp.ServerOptions{})
 

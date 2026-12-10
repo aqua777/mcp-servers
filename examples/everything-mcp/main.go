@@ -16,7 +16,7 @@ func main() {
 
 	ctx := context.Background()
 
-	cmd := exec.CommandContext(ctx, "go", "run", "../../cmd/everything")
+	cmd := exec.CommandContext(ctx, "go", "run", "../../cmd/everything-mcp")
 	cmd.Stderr = os.Stderr
 
 	stdout, err := cmd.StdoutPipe()

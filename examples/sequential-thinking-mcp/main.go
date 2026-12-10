@@ -30,7 +30,7 @@ func runSequentialThinkingMCPServer(args []string) error {
 
 	// 1. Setup the actual Transport (the "wire")
 	// This starts the MCP server process as a child
-	cmd := exec.Command("go", "run", "../../cmd/sequentialthinking/main.go")
+	cmd := exec.Command("go", "run", "../../cmd/sequential-thinking-mcp/main.go")
 	cmd.Stderr = os.Stderr
 
 	stdout, err := cmd.StdoutPipe()

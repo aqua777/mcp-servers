@@ -31,7 +31,7 @@ func NewServer(ctx context.Context, opts any) (*mcp.Server, error) {
 	}
 
 	server := mcp.NewServer(&mcp.Implementation{
-		Name:    "memory-server",
+		Name:    "mcp-memory",
 		Version: "0.6.3",
 	}, &mcp.ServerOptions{})
 

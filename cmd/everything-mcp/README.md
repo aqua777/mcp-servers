@@ -8,22 +8,22 @@ You can run the server using different transports by passing an argument to the 
 
 ### STDIO (Default)
 ```bash
-go build -o everything .
-./everything
+go build -o /tmp/everything-mcp .
+/tmp/everything-mcp
 # or explicitly:
-./everything stdio
+/tmp/everything-mcp stdio
 ```
 
 ### SSE Transport
 Starts an HTTP server on port `3001` serving SSE on `/sse` and receiving messages on `/message`.
 ```bash
-./everything sse
+/tmp/everything-mcp sse
 ```
 
 ### Streamable HTTP Transport
 Starts an HTTP server on port `3001` serving the Streamable HTTP transport on `/mcp`.
 ```bash
-./everything streamableHttp
+/tmp/everything-mcp streamableHttp
 ```
 
 ## Features Demonstrated
@@ -42,7 +42,7 @@ Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude
 {
   "mcpServers": {
     "everything": {
-      "command": "/tmp/everything-server",
+      "command": "/tmp/everything-mcp",
       "args": ["stdio"]
     }
   }
@@ -55,7 +55,7 @@ Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude
 {
   "mcpServers": {
     "everything": {
-      "command": "/tmp/everything-server",
+      "command": "/tmp/everything-mcp",
       "args": ["sse"]
     }
   }
@@ -68,7 +68,7 @@ Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude
 {
   "mcpServers": {
     "everything": {
-      "command": "/tmp/everything-server",
+      "command": "/tmp/everything-mcp",
       "args": ["streamableHttp"]
     }
   }
@@ -78,17 +78,17 @@ Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude
 ## Installation
 
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/everything@latest
+go install github.com/aqua777/mcp-servers/cmd/everything-mcp@latest
 ```
 
 ## Build
 
 ```bash
-go build -o /tmp/everything-server ./cmd/everything
+go build -o /tmp/everything-mcp ./cmd/everything-mcp
 ```
 
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/everything-server
+npx @modelcontextprotocol/inspector /tmp/everything-mcp
 ```

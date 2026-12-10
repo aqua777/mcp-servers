@@ -44,20 +44,20 @@ To disable logging of thought information to standard error, set the environment
 ## Installation
 
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/sequentialthinking@latest
+go install github.com/aqua777/mcp-servers/cmd/sequential-thinking-mcp@latest
 ```
 
 ## Usage
 
 ```bash
 # Build
-go build -o /tmp/sequentialthinking-server ./cmd/sequentialthinking
+go build -o /tmp/sequential-thinking-mcp ./cmd/sequential-thinking-mcp
 
 # Run
-/tmp/sequentialthinking-server
+/tmp/sequential-thinking-mcp
 
 # Run with thought logging disabled
-DISABLE_THOUGHT_LOGGING=true /tmp/sequentialthinking-server
+DISABLE_THOUGHT_LOGGING=true /tmp/sequential-thinking-mcp
 ```
 
 ## IDE Configuration
@@ -67,8 +67,8 @@ Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude
 ```json
 {
   "mcpServers": {
-    "sequentialthinking": {
-      "command": "/tmp/sequentialthinking-server",
+    "sequential-thinking": {
+      "command": "/tmp/sequential-thinking-mcp",
       "args": []
     }
   }
@@ -80,8 +80,8 @@ To suppress thought logging in the IDE terminal:
 ```json
 {
   "mcpServers": {
-    "sequentialthinking": {
-      "command": "/tmp/sequentialthinking-server",
+    "sequential-thinking": {
+      "command": "/tmp/sequential-thinking-mcp",
       "args": [],
       "env": {
         "DISABLE_THOUGHT_LOGGING": "true"
@@ -94,9 +94,9 @@ To suppress thought logging in the IDE terminal:
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/sequentialthinking-server
+npx @modelcontextprotocol/inspector /tmp/sequential-thinking-mcp
 ```
 
 ## Examples
 
-See [`../../examples/sequentialthinking`](../../examples/sequentialthinking) for a demo of interacting with this server using the Go MCP SDK.
+See [`../../examples/sequential-thinking-mcp`](../../examples/sequential-thinking-mcp) for a demo of interacting with this server using the Go MCP SDK.

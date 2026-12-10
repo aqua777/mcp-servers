@@ -20,11 +20,11 @@
 ## Implementation Status
 
 ### ✅ Implemented
-- **Everything** – stdio, SSE, and Streamable HTTP transports; demo tools/resources/prompts. See [`cmd/everything/README.md`](./cmd/everything/README.md).
+- **Everything** – stdio, SSE, and Streamable HTTP transports; demo tools/resources/prompts. See [`cmd/everything-mcp/README.md`](./cmd/everything-mcp/README.md).
 - **Fetch** – HTTP client with robots.txt enforcement, readability → markdown pipeline, proxy support. See [`cmd/fetch-mcp/README.md`](./cmd/fetch-mcp/README.md) and [`examples/fetch-mcp`](./examples/fetch-mcp).
 - **Filesystem** – Read/write/edit/search tools with sandboxing; includes ripgrep-inspired `grep` tool for content search (RE2 + PCRE2), dual text/JSON output, and `--ai-mode`. See [`cmd/fs-mcp/README.md`](./cmd/fs-mcp/README.md), [`docs/parity.md#📁-filesystem-server`](./docs/parity.md#📁-filesystem-server) and [`examples/fs-mcp`](./examples/fs-mcp).
 - **Memory** – JSONL-backed graph store with create/read/search/delete tools. See [`cmd/memory-mcp/README.md`](./cmd/memory-mcp/README.md) and [`examples/memory-mcp`](./examples/memory-mcp).
-- **Sequential Thinking** – In-memory thought history tools. See [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) and [`examples/sequentialthinking`](./examples/sequentialthinking).
+- **Sequential Thinking** – In-memory thought history tools. See [`cmd/sequential-thinking-mcp/README.md`](./cmd/sequential-thinking-mcp/README.md) and [`examples/sequential-thinking-mcp`](./examples/sequential-thinking-mcp).
 - **Git** – Pure-Go git tools (status, diff, add, commit, reset, log, branch, checkout, show) with optional repository path restriction and flag-injection protection. See [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) and [`examples/git-mcp`](./examples/git-mcp).
 - **Time** – Current time and timezone conversion tools. See [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) and [`examples/time-mcp`](./examples/time-mcp).
 - **Kubernetes** – Read-only cluster inspection over stdio or Streamable HTTP (contexts, resources, describe, logs, events, top, rollout status) using your kubeconfig; HTTP mode is loopback by default and needs a bearer token off-loopback. See [`cmd/k8s-mcp/README.md`](./cmd/k8s-mcp/README.md), [`docs/parity.md#☸️-kubernetes-server`](./docs/parity.md#☸️-kubernetes-server), [`docs/architecture/k8s-mcp.md`](./docs/architecture/k8s-mcp.md) and [`examples/k8s-mcp`](./examples/k8s-mcp).
@@ -62,7 +62,7 @@ go build -o /tmp/fs-mcp ./cmd/fs-mcp
 go build -o /tmp/memory-mcp ./cmd/memory-mcp
 /tmp/memory-mcp --memory-file-path /tmp/mcp-memory.jsonl
 
-DISABLE_THOUGHT_LOGGING=true go run ./cmd/sequentialthinking
+DISABLE_THOUGHT_LOGGING=true go run ./cmd/sequential-thinking-mcp
 
 go build -o /tmp/time-mcp ./cmd/time-mcp
 /tmp/time-mcp
@@ -76,8 +76,8 @@ go build -o /tmp/k8s-mcp ./cmd/k8s-mcp
 /tmp/k8s-mcp --context staging --allowed-namespaces web,api
 K8S_MCP_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --ai-mode   # Streamable HTTP at 127.0.0.1:8080/mcp
 
-go build -o /tmp/everything ./cmd/everything
-/tmp/everything sse   # or: stdio | streamableHttp
+go build -o /tmp/everything-mcp ./cmd/everything-mcp
+/tmp/everything-mcp sse   # or: stdio | streamableHttp
 ```
 
 ### Testing
@@ -99,11 +99,11 @@ npx @modelcontextprotocol/inspector ./<built-binary>
 
 | Server | Status | Primary Docs |
 | --- | --- | --- |
-| Everything | ✅ Implemented | [`cmd/everything/README.md`](./cmd/everything/README.md) · [`docs/parity.md#🌐-everything-server`](./docs/parity.md#🌐-everything-server) |
+| Everything | ✅ Implemented | [`cmd/everything-mcp/README.md`](./cmd/everything-mcp/README.md) · [`docs/parity.md#🌐-everything-server`](./docs/parity.md#🌐-everything-server) |
 | Fetch | ✅ Implemented | [`cmd/fetch-mcp/README.md`](./cmd/fetch-mcp/README.md) · [`docs/parity.md#🌐-fetch-server`](./docs/parity.md#🌐-fetch-server) |
 | Filesystem | ✅ Implemented | [`cmd/fs-mcp/README.md`](./cmd/fs-mcp/README.md) · [`docs/parity.md#📁-filesystem-server`](./docs/parity.md#📁-filesystem-server) |
 | Memory | ✅ Implemented | [`cmd/memory-mcp/README.md`](./cmd/memory-mcp/README.md) · [`docs/parity.md#🧠-memory-server`](./docs/parity.md#🧠-memory-server) |
-| Sequential Thinking | ✅ Implemented | [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) · [`docs/parity.md#🧠-sequential-thinking-server`](./docs/parity.md#🧠-sequential-thinking-server) |
+| Sequential Thinking | ✅ Implemented | [`cmd/sequential-thinking-mcp/README.md`](./cmd/sequential-thinking-mcp/README.md) · [`docs/parity.md#🧠-sequential-thinking-server`](./docs/parity.md#🧠-sequential-thinking-server) |
 | Time | ✅ Implemented | [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) · [`docs/parity.md#⏰-time-server`](./docs/parity.md#⏰-time-server) |
 | Git | ✅ Implemented | [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) · [`docs/parity.md#🗂️-git-server`](./docs/parity.md#🗂️-git-server) |
 | Kubernetes | ✅ Implemented (stdio, Streamable HTTP) | [`cmd/k8s-mcp/README.md`](./cmd/k8s-mcp/README.md) · [`docs/parity.md#☸️-kubernetes-server`](./docs/parity.md#☸️-kubernetes-server) |
