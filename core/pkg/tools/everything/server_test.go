@@ -25,7 +25,7 @@ func (s *ServerTestSuite) TestLoggingToggles() {
 	server, err := NewServer(context.Background(), nil)
 	s.Require().NoError(err)
 	s.Require().NotNil(server)
-	
+
 	// Should not panic or block indefinitely
 	BeginSimulatedLogging(server, "test-session")
 	BeginSimulatedLogging(server, "test-session") // call twice to check deduplication logic
@@ -37,9 +37,9 @@ func (s *ServerTestSuite) TestSubscriptionToggles() {
 	server, err := NewServer(context.Background(), nil)
 	s.Require().NoError(err)
 	s.Require().NotNil(server)
-	
+
 	BeginSimulatedResourceUpdates(server, "test-session")
-	BeginSimulatedResourceUpdates(server, "test-session") 
+	BeginSimulatedResourceUpdates(server, "test-session")
 	StopSimulatedResourceUpdates("test-session")
-	StopSimulatedResourceUpdates("test-session") 
+	StopSimulatedResourceUpdates("test-session")
 }

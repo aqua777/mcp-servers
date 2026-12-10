@@ -1,27 +1,27 @@
 package everything
 
 import (
-"bytes"
-"compress/gzip"
-"context"
-"encoding/base64"
-"encoding/json"
-"fmt"
-"io"
-"net/http"
-"net/url"
-"os"
-"strconv"
-"strings"
-"time"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var (
-gzipMaxFetchSize       = 10 * 1024 * 1024
-gzipMaxFetchTimeMillis = 30000
-gzipAllowedDomains     = []string{}
+	gzipMaxFetchSize       = 10 * 1024 * 1024
+	gzipMaxFetchTimeMillis = 30000
+	gzipAllowedDomains     = []string{}
 )
 
 func initGzipConfig() {
@@ -80,7 +80,7 @@ func registerGZipFileAsResourceTool(server *mcp.Server) {
 			Data       string `json:"data"`
 			OutputType string `json:"outputType"`
 		}
-		
+
 		// Set defaults
 		args.Name = "README.md.gz"
 		args.Data = "https://raw.githubusercontent.com/modelcontextprotocol/servers/refs/heads/main/README.md"
@@ -160,51 +160,51 @@ func registerGZipFileAsResourceTool(server *mcp.Server) {
 		// Register the resource if not already registered (we use a simple dynamic registration here)
 		// NOTE: In the TS implementation, this uses a "session" scope which is only valid for that session.
 		// Since the Go SDK doesn't have a direct equivalent to session-scoped resources yet, we register it
-// globally for the server. In a production app, we would manage this per-session.
-server.AddResource(&mcp.Resource{
-URI:         uri,
-Name:        args.Name,
-MIMEType:    mimeType,
-Description: fmt.Sprintf("Gzipped content of %s", args.Data),
-}, func(ctx context.Context, request *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-return &mcp.ReadResourceResult{
-Contents: []*mcp.ResourceContents{
-{
-URI:      uri,
-MIMEType: mimeType,
-Blob:     blob,
-},
-},
-}, nil
-})
+		// globally for the server. In a production app, we would manage this per-session.
+		server.AddResource(&mcp.Resource{
+			URI:         uri,
+			Name:        args.Name,
+			MIMEType:    mimeType,
+			Description: fmt.Sprintf("Gzipped content of %s", args.Data),
+		}, func(ctx context.Context, request *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{
+				Contents: []*mcp.ResourceContents{
+					{
+						URI:      uri,
+						MIMEType: mimeType,
+						Blob:     blob,
+					},
+				},
+			}, nil
+		})
 
-var content mcp.Content
-if args.OutputType == "resource" {
-// To return a full resource inline
-resContent := map[string]interface{}{
-"type": "resource",
-"resource": map[string]interface{}{
-"uri":      uri,
-"mimeType": mimeType,
-"blob":     blobBase64,
-},
-}
-b, _ := json.Marshal(resContent)
-content = &mcp.TextContent{Text: string(b)}
-} else {
-// Return a resourceLink
-resLink := map[string]interface{}{
-"type":     "resource_link",
-"uri":      uri,
-"name":     args.Name,
-"mimeType": mimeType,
-}
-b, _ := json.Marshal(resLink)
-content = &mcp.TextContent{Text: string(b)}
-}
+		var content mcp.Content
+		if args.OutputType == "resource" {
+			// To return a full resource inline
+			resContent := map[string]interface{}{
+				"type": "resource",
+				"resource": map[string]interface{}{
+					"uri":      uri,
+					"mimeType": mimeType,
+					"blob":     blobBase64,
+				},
+			}
+			b, _ := json.Marshal(resContent)
+			content = &mcp.TextContent{Text: string(b)}
+		} else {
+			// Return a resourceLink
+			resLink := map[string]interface{}{
+				"type":     "resource_link",
+				"uri":      uri,
+				"name":     args.Name,
+				"mimeType": mimeType,
+			}
+			b, _ := json.Marshal(resLink)
+			content = &mcp.TextContent{Text: string(b)}
+		}
 
-return &mcp.CallToolResult{
-Content: []mcp.Content{content},
-}, nil
-})
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{content},
+		}, nil
+	})
 }

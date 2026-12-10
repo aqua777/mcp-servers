@@ -1,7 +1,5 @@
 package memory
 
-
-
 // Entity represents a node in the knowledge graph.
 type Entity struct {
 	Name         string   `json:"name"`

@@ -1,11 +1,11 @@
 package everything
 
 import (
-"context"
-"encoding/json"
-"fmt"
+	"context"
+	"encoding/json"
+	"fmt"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func registerTriggerSamplingRequestTool(server *mcp.Server) {

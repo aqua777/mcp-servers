@@ -50,7 +50,7 @@ func IsPathWithinAllowedDirectories(absolutePath string, allowedDirectories []st
 			prefix += string(filepath.Separator)
 		}
 
-		// On Windows, paths are case-insensitive, but for now we rely on strict prefix matching 
+		// On Windows, paths are case-insensitive, but for now we rely on strict prefix matching
 		// or filepath.Rel to be safer.
 		// A more robust way in Go is to use filepath.Rel
 		rel, err := filepath.Rel(normalizedDir, normalizedPath)

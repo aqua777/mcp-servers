@@ -1,11 +1,11 @@
 package everything
 
 import (
-"context"
-"testing"
+	"context"
+	"testing"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
-"github.com/stretchr/testify/suite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
 )
 
 type RootsTestSuite struct {
@@ -18,7 +18,7 @@ func (s *RootsTestSuite) SetupTest() {
 		Name:    "mcp-everything",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{})
-	
+
 	registerGetRootsListTool(s.server)
 }
 
@@ -32,7 +32,7 @@ func (s *RootsTestSuite) TestGetRootsListTool_NoSession() {
 	res, err := handleGetRootsList(context.Background(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
-	
+
 	textContent, ok := res.Content[0].(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "No active session")
