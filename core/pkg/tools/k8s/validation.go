@@ -191,7 +191,8 @@ func validateOptionalName(field, value string) error {
 
 // validateGetArgs applies the per-call argument rules of k8s_get_resources.
 // Errors: first violated rule, naming the argument.
-func validateGetArgs(kind string, req GetRequest, output string) error {
+func validateGetArgs(kind string, req GetRequest, output string) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	if err := requireArg("kind", kind); err != nil {
 		return err
 	}
@@ -217,7 +218,8 @@ func validateGetArgs(kind string, req GetRequest, output string) error {
 }
 
 // validateDescribeOutput checks the output argument of k8s_describe.
-func validateDescribeOutput(output string) error {
+func validateDescribeOutput(output string) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	if output != "" && output != outputSummary && output != outputFull {
 		return fmt.Errorf("invalid output %q: must be %q or %q", output, outputSummary, outputFull)
 	}
@@ -248,7 +250,8 @@ func parseSince(value string) (*time.Duration, *time.Time, error) {
 
 // validateObjectArgs applies the rules shared by k8s_describe and
 // k8s_rollout_status: kind and name are required, namespace is optional.
-func validateObjectArgs(kind, name, namespace string) error {
+func validateObjectArgs(kind, name, namespace string) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	if err := requireArg("kind", kind); err != nil {
 		return err
 	}
@@ -259,8 +262,10 @@ func validateObjectArgs(kind, name, namespace string) error {
 }
 
 // validateLogsArgs applies the argument rules of k8s_get_logs: exactly one of
-// pod, workload and label_selector selects the targets.
-func validateLogsArgs(a logsArgs) error {
+// pod, workload and label_selector selects the targets; max_line_bytes may be
+// -1 (no limit) but not lower.
+func validateLogsArgs(a logsArgs) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	selected := 0
 	for _, v := range []string{a.Pod, a.Workload, a.LabelSelector} {
 		if v != "" {
@@ -297,8 +302,8 @@ func validateLogsArgs(a logsArgs) error {
 	if a.TailLines < 0 {
 		return fmt.Errorf("argument %q must not be negative, got %d", "tail_lines", a.TailLines)
 	}
-	if a.MaxLineBytes < 0 {
-		return fmt.Errorf("argument %q must not be negative, got %d", "max_line_bytes", a.MaxLineBytes)
+	if a.MaxLineBytes < noLineLimit {
+		return fmt.Errorf("argument %q must be %d or greater, got %d", "max_line_bytes", noLineLimit, a.MaxLineBytes)
 	}
 	if a.MaxPods < 0 || a.MaxPods > maxLogPods {
 		return fmt.Errorf("argument %q must be between 0 and %d, got %d", "max_pods", maxLogPods, a.MaxPods)
@@ -312,7 +317,8 @@ func validateLogsArgs(a logsArgs) error {
 }
 
 // validateEventsArgs applies the argument rules of k8s_get_events.
-func validateEventsArgs(a eventsArgs) error {
+func validateEventsArgs(a eventsArgs) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	if err := validateOptionalName("namespace", a.Namespace); err != nil {
 		return err
 	}
@@ -329,7 +335,8 @@ func validateEventsArgs(a eventsArgs) error {
 }
 
 // validateTopArgs applies the argument rules of k8s_top.
-func validateTopArgs(a topArgs) error {
+func validateTopArgs(a topArgs) (err error) {
+	defer func() { err = invalidArgument(err) }()
 	if a.Target != targetPods && a.Target != targetNodes {
 		return fmt.Errorf("invalid target %q: must be %q or %q", a.Target, targetPods, targetNodes)
 	}

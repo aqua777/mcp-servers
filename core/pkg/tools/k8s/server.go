@@ -170,7 +170,7 @@ func decodeArgs(raw json.RawMessage, dst any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+		return invalidArgument(fmt.Errorf("invalid arguments: %w", err))
 	}
 	return nil
 }
@@ -224,7 +224,7 @@ func (ks *k8sServer) handleUseContext(ctx context.Context, req *mcp.CallToolRequ
 		return ks.fmt.fail(cur, err), nil
 	}
 	if err := requireArg("name", args.Name); err != nil {
-		return ks.fmt.fail(cur, err), nil
+		return ks.fmt.fail(cur, invalidArgument(err)), nil
 	}
 	ci, err := ks.cluster.UseContext(ctx, args.Name)
 	if err != nil {

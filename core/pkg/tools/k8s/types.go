@@ -283,6 +283,24 @@ func (e *APIError) Error() string {
 	return msg
 }
 
+// reasonInvalidArgument is the APIError reason of argument decoding and
+// validation failures.
+const reasonInvalidArgument = "InvalidArgument"
+
+// invalidArgument wraps err as an *APIError with Reason "InvalidArgument" and
+// the error text as Message. It returns nil for a nil err and returns err
+// unchanged when it is already an *APIError.
+func invalidArgument(err error) error {
+	if err == nil {
+		return nil
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return err
+	}
+	return &APIError{Reason: reasonInvalidArgument, Message: err.Error()}
+}
+
 // Sentinel errors, matched with errors.Is.
 var (
 	ErrSecretsRefused     = errors.New("secrets are never read by this server")

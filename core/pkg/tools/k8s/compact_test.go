@@ -748,3 +748,28 @@ func (s *compactTestSuite) TestConditionLinesShowRolloutReasonOnly() {
 	failing := conditionLines([]condition{{"Available", "False", "MinimumReplicasUnavailable", "not enough"}})
 	s.Equal("  abnormal Available: MinimumReplicasUnavailable not enough", failing[1])
 }
+
+func (s *compactTestSuite) TestProbeTextHTTPPath() {
+	http := func(path string, port intstr.IntOrString) *corev1.Probe {
+		return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: path, Port: port}}, PeriodSeconds: 10, TimeoutSeconds: 1, FailureThreshold: 3}
+	}
+	const timing = " every 10s timeout 1s fail>=3"
+	for _, tc := range []struct {
+		name  string
+		probe *corev1.Probe
+		want  string
+	}{
+		{"relative path gets a slash", http("ready", intstr.FromInt32(4337)), "    readiness: GET :4337/ready" + timing},
+		{"absolute path is kept", http("/ready", intstr.FromInt32(4337)), "    readiness: GET :4337/ready" + timing},
+		{"extra slashes collapse", http("//ready", intstr.FromInt32(4337)), "    readiness: GET :4337/ready" + timing},
+		{"empty path renders no path", http("", intstr.FromInt32(4337)), "    readiness: GET :4337" + timing},
+		{"named port", http("/health", intstr.FromString("http")), "    readiness: GET :http/health" + timing},
+		{"tcp unchanged", &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(80)}}}, "    readiness: tcp :80 every 0s timeout 0s fail>=0"},
+		{"exec unchanged", &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"cat", "/ok"}}}}, "    readiness: exec cat /ok every 0s timeout 0s fail>=0"},
+		{"grpc unchanged", &corev1.Probe{ProbeHandler: corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 9090}}}, "    readiness: grpc :9090 every 0s timeout 0s fail>=0"},
+		{"no handler", &corev1.Probe{}, "    readiness: custom every 0s timeout 0s fail>=0"},
+	} {
+		s.Equal(tc.want, probeText("readiness", tc.probe), tc.name)
+	}
+	s.Empty(probeText("readiness", nil))
+}

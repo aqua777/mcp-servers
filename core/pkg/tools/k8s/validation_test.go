@@ -170,7 +170,8 @@ func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
 	s.ErrorContains(validateObjectArgs("pods", "web", "Bad_NS"), "namespace")
 
 	s.NoError(validateLogsArgs(logsArgs{Pod: "web", Container: "app", TailLines: 3}))
-	s.ErrorContains(validateLogsArgs(logsArgs{Pod: "web", MaxLineBytes: -1}), "max_line_bytes")
+	s.ErrorContains(validateLogsArgs(logsArgs{Pod: "web", MaxLineBytes: -2}), "max_line_bytes")
+	s.NoError(validateLogsArgs(logsArgs{Pod: "web", MaxLineBytes: noLineLimit}))
 	s.NoError(validateLogsArgs(logsArgs{Pod: "web", MaxLineBytes: 10}))
 	s.ErrorContains(validateLogsArgs(logsArgs{}), "pod")
 	s.ErrorContains(validateLogsArgs(logsArgs{Pod: "web", Container: "A_B"}), "container")

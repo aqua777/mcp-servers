@@ -430,9 +430,32 @@ func (s *logsMultiTestSuite) TestMaxLineBytes() {
 	s.Contains(text, "aaaaaaaaaa…[+1990 B]")
 
 	text, isErr, _ = s.call(Options{}, routes, map[string]any{"pod": "web-1", "max_line_bytes": -1})
+	s.False(isErr, text)
+	s.Contains(text, "NEEDLE")
+	s.NotContains(text, "…[+")
+
+	text, isErr, _ = s.call(Options{}, routes, map[string]any{"pod": "web-1", "max_line_bytes": -2})
 	s.True(isErr)
-	s.Contains(text, "max_line_bytes")
-	s.Contains(text, "must not be negative")
+	s.Contains(text, "InvalidArgument: argument \"max_line_bytes\" must be -1 or greater")
+}
+
+func (s *logsMultiTestSuite) TestInvalidSinceIsInvalidArgument() {
+	text, isErr, _ := s.call(Options{}, s.longLogRoutes(), map[string]any{"pod": "web-1", "since": "yesterday"})
+	s.True(isErr)
+	s.Contains(text, "InvalidArgument: invalid since")
+}
+
+func (s *logsMultiTestSuite) TestTruncateLinesNoLimit() {
+	text := strings.Repeat("a", 900) + "\nb\n"
+	s.Equal(text, truncateLines(text, noLineLimit))
+	s.Contains(truncateLines(text, 10), "…[+890 B]")
+}
+
+func (s *logsMultiTestSuite) TestMaxLineBytesSchema() {
+	prop := logsTool().InputSchema.(map[string]any)["properties"].(map[string]any)["max_line_bytes"].(map[string]any)
+	s.Equal(noLineLimit, prop["minimum"])
+	s.Contains(prop["description"], "-1")
+	s.Contains(logsTool().Description, "-1")
 }
 
 func (s *logsMultiTestSuite) TestGrepMatchesFullLineThenTruncates() {

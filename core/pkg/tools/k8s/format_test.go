@@ -196,3 +196,34 @@ func (s *formatTestSuite) TestRenderTable() {
 	t.RemainingItem = &n
 	s.True(strings.HasPrefix(renderTable(t, false), "continue: tok  remaining: 2\n"))
 }
+
+func (s *formatTestSuite) TestInvalidArgument() {
+	s.NoError(invalidArgument(nil))
+
+	var apiErr *APIError
+	s.Require().ErrorAs(invalidArgument(errors.New("bad input")), &apiErr)
+	s.Equal(reasonInvalidArgument, apiErr.Reason)
+	s.Equal("bad input", apiErr.Message)
+
+	existing := &APIError{Reason: "NotFound", Message: "gone"}
+	s.Same(existing, invalidArgument(existing))
+	wrapped := fmt.Errorf("outer: %w", existing)
+	s.Equal(wrapped, invalidArgument(wrapped))
+}
+
+func (s *formatTestSuite) TestFailInvalidArgument() {
+	err := invalidArgument(errors.New("bad input"))
+	s.Equal("error: InvalidArgument: bad input", resultText(newTestFormatter(Options{}).fail(s.ci, err)))
+
+	body := s.decodeError(newTestFormatter(Options{AIMode: true}).fail(s.ci, err))
+	s.Equal("InvalidArgument", body["reason"])
+	s.Equal("bad input", body["message"])
+	s.Equal("prod", body["context"])
+}
+
+func (s *formatTestSuite) TestResolveFormatInvalidIsInvalidArgument() {
+	_, err := newTestFormatter(Options{}).resolveFormat("yaml")
+	var apiErr *APIError
+	s.Require().ErrorAs(err, &apiErr)
+	s.Equal(reasonInvalidArgument, apiErr.Reason)
+}

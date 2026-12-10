@@ -55,7 +55,7 @@ func (f *formatter) resolveFormat(perCall string) (string, error) {
 		return f.format, nil
 	}
 	if !isValidFormat(perCall) {
-		return "", fmt.Errorf("invalid format %q: must be %q or %q", perCall, formatText, formatJSON)
+		return "", invalidArgument(fmt.Errorf("invalid format %q: must be %q or %q", perCall, formatText, formatJSON))
 	}
 	return perCall, nil
 }
@@ -137,6 +137,9 @@ func toErrorBody(ci ContextInfo, err error) errorBody {
 func errorLine(eb errorBody, err error) string {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
+		if apiErr.Reason == reasonInvalidArgument {
+			return apiErr.Reason + ": " + apiErr.Message
+		}
 		return apiErr.Error()
 	}
 	return eb.Message

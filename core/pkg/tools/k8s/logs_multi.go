@@ -30,6 +30,9 @@ const (
 	minSectionBytes = 4096
 	// defaultMaxLineBytes is the longest log line returned when max_line_bytes is 0.
 	defaultMaxLineBytes = 400
+
+	// noLineLimit is the max_line_bytes value that disables line truncation.
+	noLineLimit = -1
 )
 
 // logsArgs are the k8s_get_logs tool arguments.
@@ -59,7 +62,7 @@ func (a logsArgs) request() (LogRequest, error) {
 	if a.Since != "" {
 		var err error
 		if req.Since, req.SinceTime, err = parseSince(a.Since); err != nil {
-			return LogRequest{}, err
+			return LogRequest{}, invalidArgument(err)
 		}
 	}
 	return req, nil
@@ -102,8 +105,12 @@ func logFilter(text string, re *regexp.Regexp, invert bool, keep int64) (kept st
 
 // truncateLines shortens every line of text longer than limit bytes to limit
 // bytes (cut on a UTF-8 boundary) and appends "…[+N B]" where N is the number
-// of bytes removed. Lines within the limit are unchanged. limit must be positive.
+// of bytes removed. Lines within the limit are unchanged, and noLineLimit returns
+// text as is. limit must be positive or noLineLimit.
 func truncateLines(text string, limit int) string {
+	if limit == noLineLimit {
+		return text
+	}
 	var b strings.Builder
 	for _, l := range strings.SplitAfter(text, "\n") {
 		body := strings.TrimRight(l, "\r\n")
@@ -337,7 +344,7 @@ func logsTool() *mcp.Tool {
 		Description: "Reads the newest log lines (never follows). Select targets with exactly one of pod, workload (kind/name, e.g. deployment/web) or label_selector; " +
 			"workloads and selectors read up to max_pods pods, unhealthy ones first. Use all_containers=true for every container of the pod(s). " +
 			"previous=true reads the last crashed instance. grep filters lines server-side (RE2) and keeps the newest matches among the newest 5000 lines. " +
-			"Lines longer than max_line_bytes (default 400) are cut and marked; raise it to read whole lines.",
+			"Lines longer than max_line_bytes (default 400) are cut and marked; raise it to read longer lines or pass -1 to read them whole.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",
@@ -354,7 +361,7 @@ func logsTool() *mcp.Tool {
 				"since":          map[string]any{"type": "string", "description": "Only logs newer than a duration (90s, 5m) or an RFC 3339 timestamp"},
 				"timestamps":     map[string]any{"type": "boolean", "description": "Prefix each line with its timestamp"},
 				"grep":           map[string]any{"type": "string", "description": "Keep only lines matching this RE2 regular expression"},
-				"max_line_bytes": map[string]any{"type": "integer", "minimum": 0, "description": "Longest line returned in bytes; longer lines are cut and marked with the bytes removed. Default 400; grep still matches the whole line"},
+				"max_line_bytes": map[string]any{"type": "integer", "minimum": noLineLimit, "description": "Longest line returned in bytes; longer lines are cut and marked with the bytes removed. Default 400; -1 disables truncation; grep still matches the whole line"},
 				"ignore_case":    map[string]any{"type": "boolean", "description": "Case-insensitive grep"},
 				"invert":         map[string]any{"type": "boolean", "description": "Keep lines that do not match grep"},
 				"format":         formatProperty(),

@@ -345,6 +345,16 @@ func containerStateText(cs corev1.ContainerStatus) string {
 	return "unknown"
 }
 
+// probePath returns path with exactly one leading slash, or "" for an empty path.
+func probePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "/" + strings.TrimLeft(path, "/")
+}
+
+// probeText renders a probe as an indented line: kind, target ("GET :<port>/<path>",
+// "tcp", "exec" or "grpc") and timing.
 func probeText(kind string, p *corev1.Probe) string {
 	if p == nil {
 		return ""
@@ -352,7 +362,7 @@ func probeText(kind string, p *corev1.Probe) string {
 	var target string
 	switch {
 	case p.HTTPGet != nil:
-		target = fmt.Sprintf("GET :%s%s", p.HTTPGet.Port.String(), p.HTTPGet.Path)
+		target = "GET :" + p.HTTPGet.Port.String() + probePath(p.HTTPGet.Path)
 	case p.TCPSocket != nil:
 		target = "tcp :" + p.TCPSocket.Port.String()
 	case p.Exec != nil:

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/aqua777/mcp-servers/common"
@@ -262,4 +264,66 @@ func (s *serverTestSuite) TestUseContextInvalidArguments() {
 		handleUseContext(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte("{")}})
 	s.Require().NoError(err)
 	s.True(res.IsError)
+}
+
+func (s *serverTestSuite) TestArgumentErrorsAreInvalidArgument() {
+	ks := func(opts Options) *k8sServer {
+		return &k8sServer{cluster: &stubCluster{}, fmt: newTestFormatter(opts)}
+	}
+	handlers := []struct {
+		tool    string
+		handler func(*k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error)
+		invalid string
+	}{
+		{ToolGetResources, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleGetResources
+		}, `{}`},
+		{ToolDescribe, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleDescribe
+		}, `{"kind":"pods"}`},
+		{ToolGetEvents, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleGetEvents
+		}, `{"object_kind":"pods"}`},
+		{ToolGetLogs, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleGetLogs
+		}, `{"pod":"a","workload":"deployment/b"}`},
+		{ToolTop, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleTop
+		}, `{"target":"services"}`},
+		{ToolRolloutStatus, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleRolloutStatus
+		}, `{"kind":"deployment"}`},
+		{ToolUseContext, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleUseContext
+		}, `{}`},
+		{ToolAPIResources, func(k *k8sServer) func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return k.handleAPIResources
+		}, `{"format":"yaml"}`},
+	}
+	for _, h := range handlers {
+		for _, args := range []string{h.invalid, "{"} {
+			call := func(opts Options) string {
+				res, err := h.handler(ks(opts))(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte(args)}})
+				s.Require().NoError(err, h.tool)
+				s.True(res.IsError, h.tool)
+				return resultText(res)
+			}
+			s.True(strings.HasPrefix(call(Options{}), "error: InvalidArgument: "), h.tool+" "+args)
+			s.Contains(call(Options{OutputFormat: formatJSON}), `"reason": "InvalidArgument"`, h.tool+" "+args)
+		}
+	}
+}
+
+func (s *serverTestSuite) TestNonArgumentErrorsKeepTheirReasons() {
+	f := newTestFormatter(Options{OutputFormat: formatJSON})
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("%w: namespace %q is not allowed", ErrScope, "b"), `"reason": "Error"`},
+		{ErrSecretsRefused, `"reason": "Error"`},
+		{&APIError{Reason: "NotFound", Message: "gone"}, `"reason": "NotFound"`},
+	} {
+		s.Contains(resultText(f.fail(ContextInfo{Name: "a"}, tc.err)), tc.want, tc.err)
+	}
 }
