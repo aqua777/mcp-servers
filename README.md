@@ -3,7 +3,7 @@
 > ⚠️ Experimental ports of the reference MCP servers. APIs and transports may change; verify behavior against `docs/parity.md` before relying on them.
 
 ## Goals
-- Provide Go-native equivalents of the reference servers (Everything, Filesystem, Fetch, Git, Memory, Sequential Thinking, Time).
+- Provide Go-native equivalents of the reference servers (Everything, Filesystem, Fetch, Git, Memory, Sequential Thinking, Time), plus a Go-original read-only Kubernetes server.
 - Ship each server as a standalone binary (`cmd/<server>`) and an embeddable module with examples under `./examples/<server>`.
 - Track feature parity and gaps explicitly via `docs/parity.md`.
 
@@ -27,6 +27,7 @@
 - **Sequential Thinking** – In-memory thought history tools. See [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) and [`examples/sequentialthinking`](./examples/sequentialthinking).
 - **Git** – Pure-Go git tools (status, diff, add, commit, reset, log, branch, checkout, show) with optional repository path restriction and flag-injection protection. See [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) and [`examples/git-mcp`](./examples/git-mcp).
 - **Time** – Current time and timezone conversion tools. See [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) and [`examples/time-mcp`](./examples/time-mcp).
+- **Kubernetes** – Read-only cluster inspection over stdio (contexts, resources, describe, logs, events, top, rollout status) using your kubeconfig; HTTP transport deferred. See [`cmd/k8s-mcp/README.md`](./cmd/k8s-mcp/README.md), [`docs/parity.md#☸️-kubernetes-server`](./docs/parity.md#☸️-kubernetes-server), [`docs/architecture/k8s-mcp.md`](./docs/architecture/k8s-mcp.md) and [`examples/k8s-mcp`](./examples/k8s-mcp).
 
 ## Current Status (high-level)
 - ✅ Workspace + shared runtime in `core`
@@ -70,6 +71,10 @@ go build -o /tmp/git-mcp ./cmd/git-mcp
 /tmp/git-mcp                              # unrestricted
 /tmp/git-mcp --repository /path/to/repo   # restricted to one repo
 
+go build -o /tmp/k8s-mcp ./cmd/k8s-mcp
+/tmp/k8s-mcp --ai-mode                    # read-only, current kubeconfig context
+/tmp/k8s-mcp --context staging --allowed-namespaces web,api
+
 go build -o /tmp/everything ./cmd/everything
 /tmp/everything sse   # or: stdio | streamableHttp
 ```
@@ -100,6 +105,7 @@ npx @modelcontextprotocol/inspector ./<built-binary>
 | Sequential Thinking | ✅ Implemented | [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) · [`docs/parity.md#🧠-sequential-thinking-server`](./docs/parity.md#🧠-sequential-thinking-server) |
 | Time | ✅ Implemented | [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) · [`docs/parity.md#⏰-time-server`](./docs/parity.md#⏰-time-server) |
 | Git | ✅ Implemented | [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) · [`docs/parity.md#🗂️-git-server`](./docs/parity.md#🗂️-git-server) |
+| Kubernetes | ✅ Implemented (stdio; HTTP deferred) | [`cmd/k8s-mcp/README.md`](./cmd/k8s-mcp/README.md) · [`docs/parity.md#☸️-kubernetes-server`](./docs/parity.md#☸️-kubernetes-server) |
 
 ## Contributing
 - Keep `docs/parity.md` updated when behavior diverges from upstream references.

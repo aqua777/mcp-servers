@@ -400,3 +400,42 @@ Filters are applied independently in order: gitignore → include → exclude. G
   - Merge conflict status path — requires a partially-applied merge (not creatable via go-git's high-level API)
   - Worktree/NewFileFilter error paths in handlers — require filesystem-level injection not possible without a custom `billy.Filesystem`
   - `filter.go` gitignore ReadPatterns error path — requires a billy.Filesystem that errors mid-traversal
+
+## ☸️ Kubernetes Server
+
+There is no reference Kubernetes server in the upstream MCP repository; this server is Go-original and is compared with `kubectl` semantics instead.
+
+### ✅ Implemented Features
+
+#### Tools
+- `k8s_list_contexts`, `k8s_use_context`, `k8s_api_resources`, `k8s_get_resources`, `k8s_describe`, `k8s_get_logs`, `k8s_get_events`, `k8s_top`, `k8s_rollout_status`.
+- Output is text or JSON (`--output`, per-call `format`); `--ai-mode` defaults to JSON and structured errors.
+
+#### Safety
+- Read-only: no write tools, and a client-go `RoundTripper` rejects every non-`GET` request (typed, dynamic and discovery clients share it).
+- Secrets are refused without any API request; `managedFields` and `last-applied-configuration` are stripped.
+- `--allowed-contexts` and `--allowed-namespaces` restrict contexts and namespaces; the kubeconfig file is never modified.
+
+#### Transport
+- stdio only; klog is redirected to stderr.
+
+### 🔄 Known Differences (vs `kubectl`)
+
+- **`k8s_describe`** returns the cleaned object, its events (filtered by `involvedObject`, oldest first) and owned children one level down; the text layout is not `kubectl describe` output.
+- **`k8s_get_logs`** has no `follow`; output over `--max-log-bytes` keeps the newest bytes, aligned to a line, with a marker. `tail_lines=0` means "use the default".
+- **`k8s_top`** reads `metrics.k8s.io/v1beta1` through the guarded REST client with local structs (`k8s.io/metrics` is not vendored); a missing metrics-server (404/503) yields an explicit error and is not retried.
+- **`k8s_rollout_status`** returns a verdict instead of blocking like `kubectl rollout status`; a paused Deployment reports `stalled` with reason `Paused`.
+- **`k8s_get_resources`** uses server-side Tables for `summary` output and gains `ObjectList` cleaning for `output=full` on lists.
+- **Pod `env[].value`** literals are returned unredacted.
+
+### ⚠️ Limitations
+
+#### Not Implemented
+- **HTTP / SSE transport, `--transport`, `--listen`, `--auth-token`** - deferred to a follow-up sprint.
+- **Write operations, `exec`, `port-forward`, `watch`, `follow`** - out of scope; the read-only guard is not configurable.
+- **In-cluster configuration and custom connection flags** - identity always comes from the kubeconfig.
+- **`k8s_list_namespaces`** - use `k8s_get_resources kind=namespaces`.
+
+## 📋 Testing Status
+- Unit tests use `testify/suite` against `httptest` fake API servers (`core/pkg/tools/k8s`) and cover flag/env mapping in `cmd/k8s-mcp`.
+- Coverage exceptions (verified manually): exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown.

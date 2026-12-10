@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aqua777/krait"
+	k8stools "github.com/aqua777/mcp-servers/core/pkg/tools/k8s"
+	"github.com/stretchr/testify/suite"
+	"k8s.io/klog/v2"
+)
+
+// Coverage exceptions (verified manually): runK8sServer's happy path past
+// argument and flag validation (needs a live kubeconfig and stdio session),
+// main's os.Exit path, and signal-driven shutdown.
+
+type MainTestSuite struct {
+	suite.Suite
+}
+
+func TestMainTestSuite(t *testing.T) {
+	suite.Run(t, new(MainTestSuite))
+}
+
+var flagEnvVars = []string{
+	"K8S_CONTEXT", "K8S_ALLOWED_CONTEXTS", "K8S_ALLOWED_NAMESPACES", "K8S_OUTPUT_FORMAT",
+	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT",
+}
+
+// SetupTest clears krait state and any ambient K8S_* variables.
+func (s *MainTestSuite) SetupTest() {
+	krait.Reset()
+	for _, name := range flagEnvVars {
+		s.T().Setenv(name, "")
+		s.Require().NoError(os.Unsetenv(name))
+	}
+}
+
+// parse runs the real command line with args and returns the resulting Options.
+func (s *MainTestSuite) parse(args ...string) (k8stools.Options, error) {
+	krait.Reset()
+	origArgs := os.Args
+	os.Args = append([]string{"k8s-mcp"}, args...)
+	defer func() { os.Args = origArgs }()
+
+	var (
+		opts k8stools.Options
+		perr error
+	)
+	err := newApp(func([]string) error {
+		opts, perr = optionsFromFlags()
+		return perr
+	}).Execute()
+	return opts, err
+}
+
+func (s *MainTestSuite) TestDefaults() {
+	opts, err := s.parse()
+	s.Require().NoError(err)
+	s.Equal(k8stools.Options{OutputFormat: "text"}, opts)
+}
+
+func (s *MainTestSuite) TestFlagsPopulateOptions() {
+	opts, err := s.parse(
+		"--kubeconfig", "/tmp/kc", "--context", "dev",
+		"--allowed-contexts", "dev", "--allowed-contexts", "stage",
+		"--allowed-namespaces", "a,b",
+		"-o", "json", "-a",
+		"--request-timeout", "5s", "--default-tail-lines", "50",
+		"--max-log-bytes", "1000", "--max-output-bytes", "2000",
+	)
+	s.Require().NoError(err)
+	s.Equal(k8stools.Options{
+		Kubeconfig:        "/tmp/kc",
+		Context:           "dev",
+		AllowedContexts:   []string{"dev", "stage"},
+		AllowedNamespaces: []string{"a", "b"},
+		OutputFormat:      "json",
+		AIMode:            true,
+		RequestTimeout:    5 * time.Second,
+		DefaultTailLines:  50,
+		MaxLogBytes:       1000,
+		MaxOutputBytes:    2000,
+	}, opts)
+}
+
+func (s *MainTestSuite) TestEnvVarsPopulateOptions() {
+	s.T().Setenv("K8S_CONTEXT", "prod")
+	s.T().Setenv("K8S_ALLOWED_CONTEXTS", "prod,dev")
+	s.T().Setenv("K8S_ALLOWED_NAMESPACES", "x")
+	s.T().Setenv("K8S_OUTPUT_FORMAT", "json")
+	s.T().Setenv("K8S_AI_MODE", "true")
+	s.T().Setenv("K8S_REQUEST_TIMEOUT", "7s")
+	opts, err := s.parse()
+	s.Require().NoError(err)
+	s.Equal(k8stools.Options{
+		Context:           "prod",
+		AllowedContexts:   []string{"prod", "dev"},
+		AllowedNamespaces: []string{"x"},
+		OutputFormat:      "json",
+		AIMode:            true,
+		RequestTimeout:    7 * time.Second,
+	}, opts)
+}
+
+func (s *MainTestSuite) TestKubeconfigEnvIsLeftToLoadingRules() {
+	s.T().Setenv("KUBECONFIG", "/a:/b")
+	opts, err := s.parse()
+	s.Require().NoError(err)
+	s.Empty(opts.Kubeconfig, "KUBECONFIG lists are resolved by client-go loading rules")
+}
+
+func (s *MainTestSuite) TestInvalidValuesRejected() {
+	cases := map[string][]string{
+		"output yaml":      {"--output", "yaml"},
+		"timeout zero":     {"--request-timeout=0"},
+		"timeout negative": {"--request-timeout=-1s"},
+		"tail negative":    {"--default-tail-lines=-1"},
+		"tail zero":        {"--default-tail-lines=0"},
+		"log bytes zero":   {"--max-log-bytes=0"},
+		"out bytes zero":   {"--max-output-bytes=0"},
+		"timeout garbage":  {"--request-timeout=soon"},
+		"tail garbage":     {"--default-tail-lines=many"},
+	}
+	for name, args := range cases {
+		s.Run(name, func() {
+			_, err := s.parse(args...)
+			s.Error(err)
+		})
+	}
+}
+
+func (s *MainTestSuite) TestInvalidEnvValueRejected() {
+	s.T().Setenv("K8S_REQUEST_TIMEOUT", "0")
+	_, err := s.parse()
+	s.Error(err)
+}
+
+func (s *MainTestSuite) TestPositionalArgumentsRejected() {
+	err := runK8sServer([]string{"extra"})
+	s.Require().Error(err)
+	s.Contains(err.Error(), "positional")
+}
+
+func (s *MainTestSuite) TestRunFailsClearlyOnMissingKubeconfig() {
+	krait.Reset()
+	origArgs := os.Args
+	os.Args = []string{"k8s-mcp", "--kubeconfig", s.T().TempDir() + "/missing"}
+	defer func() { os.Args = origArgs }()
+	err := newApp(runK8sServer).Execute()
+	s.Require().Error(err)
+	s.Contains(err.Error(), "error running k8s server")
+}
+
+func (s *MainTestSuite) TestRunRejectsInvalidFlagsBeforeStarting() {
+	krait.Reset()
+	origArgs := os.Args
+	os.Args = []string{"k8s-mcp", "--output", "yaml"}
+	defer func() { os.Args = origArgs }()
+	s.Error(newApp(runK8sServer).Execute())
+}
+
+func (s *MainTestSuite) TestSplitList() {
+	s.Equal([]string{"a", "b", "c"}, splitList([]string{"a, b", "", "c,"}))
+	s.Empty(splitList(nil))
+}
+
+func (s *MainTestSuite) TestKlogNeverReachesStdout() {
+	origOut, origErr := os.Stdout, os.Stderr
+	outR, outW, err := os.Pipe()
+	s.Require().NoError(err)
+	errR, errW, err := os.Pipe()
+	s.Require().NoError(err)
+	os.Stdout, os.Stderr = outW, errW
+	defer func() { os.Stdout, os.Stderr = origOut, origErr }()
+
+	redirectKlog(os.Stderr)
+	klog.Info("hello from klog")
+	klog.Flush()
+
+	os.Stdout, os.Stderr = origOut, origErr
+	s.Require().NoError(outW.Close())
+	s.Require().NoError(errW.Close())
+	stdout, _ := io.ReadAll(outR)
+	stderr, _ := io.ReadAll(errR)
+	s.Empty(stdout)
+	s.True(bytes.Contains(stderr, []byte("hello from klog")), "stderr: %q", stderr)
+
+	// Restore klog's default sink for later tests.
+	klog.SetOutput(origErr)
+}
+
+var markdownLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+
+// TestDocsLinksResolveAndStatus checks the updated docs: the CAPABILITIES row
+// and that every relative link resolves to an existing file or directory.
+func (s *MainTestSuite) TestDocsLinksResolveAndStatus() {
+	root := filepath.Join("..", "..")
+	capabilities, err := os.ReadFile(filepath.Join(root, "docs", "CAPABILITIES.md"))
+	s.Require().NoError(err)
+	s.Contains(string(capabilities), "| Kubernetes | `cmd/k8s-mcp` | stdio | Implemented (stdio; HTTP transport deferred) |")
+
+	docs := []string{
+		"README.md",
+		"cmd/k8s-mcp/README.md",
+		"docs/CAPABILITIES.md",
+		"docs/parity.md",
+		"docs/architecture/README.md",
+		"docs/architecture/k8s-mcp.md",
+	}
+	for _, doc := range docs {
+		data, err := os.ReadFile(filepath.Join(root, doc))
+		s.Require().NoError(err, doc)
+		for _, m := range markdownLink.FindAllStringSubmatch(string(data), -1) {
+			target := m[1]
+			if strings.Contains(target, "://") || strings.HasPrefix(target, "#") || strings.HasPrefix(target, "mailto:") {
+				continue
+			}
+			target, _, _ = strings.Cut(target, "#")
+			_, err := os.Stat(filepath.Join(root, filepath.Dir(doc), target))
+			s.NoError(err, "%s links to missing %s", doc, m[1])
+		}
+	}
+	_, err = os.Stat(filepath.Join(root, "docs", "architecture", "pending", "k8s-mcp.md"))
+	s.True(os.IsNotExist(err), "design doc must be moved out of pending/")
+}
