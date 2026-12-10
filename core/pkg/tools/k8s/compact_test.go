@@ -715,6 +715,8 @@ func (s *compactTestSuite) TestShortNodeName() {
 		"10.0.0.1":                               "10.0.0.1",
 		"":                                       "",
 		".internal":                              ".internal",
+		"10.0.0.1.internal":                      "10.0.0.1.internal",
+		"12345.internal":                         "12345.internal",
 	} {
 		s.Equal(want, shortNodeName(in), in)
 	}

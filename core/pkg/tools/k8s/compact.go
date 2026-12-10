@@ -76,10 +76,11 @@ func commonDomainSuffix(cells []string) string {
 
 // shortNodeName drops the domain of a cloud-internal node name
 // (ip-10-5-1-2.us-west-2.compute.internal becomes ip-10-5-1-2). Other names,
-// including IP addresses and public domains, are returned unchanged.
+// including IP addresses (all-digit first label) and public domains, are
+// returned unchanged.
 func shortNodeName(name string) string {
 	short, _, found := strings.Cut(name, ".")
-	if !found || short == "" || !strings.HasSuffix(name, ".internal") {
+	if !found || short == "" || !strings.HasSuffix(name, ".internal") || strings.Trim(short, "0123456789") == "" {
 		return name
 	}
 	return short

@@ -239,7 +239,7 @@ func (s *kindsTestSuite) TestAPIResourcesTextSmallerThanTable() {
 	s.LessOrEqual(len(renderAPIResources(rs))*100, old*60)
 }
 
-func (s *kindsTestSuite) TestDiscoveryReportsPartialOncePerFailure() {
+func (s *kindsTestSuite) TestDiscoveryReportSuppressesRepeatedFailure() {
 	c := newDiscoveryCache(nil)
 	partial := &partialDiscoveryError{groupVersions: []string{"apps/v1"}}
 	other := &partialDiscoveryError{groupVersions: []string{"batch/v1"}}
