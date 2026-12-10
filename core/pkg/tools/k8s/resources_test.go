@@ -346,6 +346,44 @@ func (s *resourcesTestSuite) TestHandlerAPIResources() {
 	s.NotContains(txt, "pods")
 }
 
+// reviewsRoutes adds a create-only kind to the example.com group.
+func (s *resourcesTestSuite) reviewsRoutes() map[string]stubResponse {
+	reviews := apiResourceDoc("reviews", "Review", true)
+	reviews["verbs"] = []string{"create"}
+	return map[string]stubResponse{"/apis/example.com/v1": {Body: jsonBody(s.T(), map[string]any{
+		"kind": "APIResourceList", "groupVersion": "example.com/v1",
+		"resources": []any{apiResourceDoc("widgets", "Widget", true, "wd"), reviews},
+	})}}
+}
+
+func (s *resourcesTestSuite) TestHandlerAPIResourcesOverviewHidesUnreadable() {
+	cs, _ := s.serve(Options{}, s.reviewsRoutes())
+	txt := resultText(callTool(s.T(), cs, ToolAPIResources, nil))
+	s.Contains(txt, "example.com/v1 namespaced: widgets (wd)")
+	s.NotContains(txt, "reviews")
+	s.Contains(txt, "1 unreadable kinds hidden")
+
+	for _, args := range []map[string]any{{"api_group": "example.com"}, {"name_contains": "review"}} {
+		txt = resultText(callTool(s.T(), cs, ToolAPIResources, args))
+		s.Contains(txt, "reviews")
+		s.NotContains(txt, "unreadable")
+	}
+}
+
+func (s *resourcesTestSuite) TestHandlerAPIResourcesJSONKeepsUnreadable() {
+	cs, _ := s.serve(Options{}, s.reviewsRoutes())
+	res := callTool(s.T(), cs, ToolAPIResources, map[string]any{"format": "json"})
+	var got struct {
+		Data apiResourcesData `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(resultText(res)), &got))
+	var names []string
+	for _, r := range got.Data.Resources {
+		names = append(names, r.Name)
+	}
+	s.Contains(names, "reviews")
+}
+
 func (s *resourcesTestSuite) TestHandlerAPIResourcesPartialWarns() {
 	cs, _ := s.serve(Options{}, map[string]stubResponse{
 		"/apis/apps/v1": {Status: 500, Body: statusBody(500, "InternalError", "boom")},

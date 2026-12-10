@@ -356,7 +356,7 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	} else if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
-	text := renderAPIResources(resources)
+	text := renderAPIResourcesFor(resources, args)
 	if data.Warning != "" {
 		text += "\n" + data.Warning
 	}
@@ -366,6 +366,19 @@ func (ks *k8sServer) handleAPIResources(ctx context.Context, req *mcp.CallToolRe
 	}
 	return res, nil
 }
+
+// renderAPIResourcesFor picks the overview for an unfiltered listing and the
+// full grouped listing when api_group or name_contains narrows it.
+func renderAPIResourcesFor(resources []APIResource, args apiResourcesArgs) string {
+	if args.APIGroup != "" || args.NameContains != "" {
+		return renderAPIResources(resources)
+	}
+	return renderAPIResourcesOverview(resources)
+}
+
+// collapseThreshold is the most kinds one (apiVersion, scope) line shows by
+// default; larger lines are replaced by a count line.
+const collapseThreshold = 8
 
 // apiResourceGroup is one output line of renderAPIResources.
 type apiResourceGroup struct {
@@ -425,16 +438,57 @@ func groupAPIResources(resources []APIResource) []*apiResourceGroup {
 	return groups
 }
 
-// renderAPIResources renders resources grouped by apiVersion and scope, one
-// line per group: "apps/v1 namespaced: deployments (deploy), ...".
+// renderAPIResources renders the full grouped listing, one line per apiVersion
+// and scope ("apps/v1 namespaced: deployments (deploy), ..."), used when
+// api_group or name_contains is given so that everything that matches is
+// visible.
 func renderAPIResources(resources []APIResource) string {
 	if len(resources) == 0 {
 		return "no resources"
 	}
+	return strings.Join(groupLines(resources, false), "\n")
+}
+
+// renderAPIResourcesOverview renders the default listing: kinds that are not
+// Readable are omitted, lines with more than collapseThreshold kinds become
+// "<apiVersion> <scope>: <N> kinds; api_group=<group> lists them", and a final
+// line states how many unreadable kinds were hidden when there are any.
+func renderAPIResourcesOverview(resources []APIResource) string {
+	if len(resources) == 0 {
+		return "no resources"
+	}
+	var readable []APIResource
+	for _, r := range resources {
+		if r.Readable() {
+			readable = append(readable, r)
+		}
+	}
+	lines := groupLines(readable, true)
+	if hidden := len(resources) - len(readable); hidden > 0 {
+		lines = append(lines, fmt.Sprintf("%d unreadable kinds hidden (no get/list); api_group or name_contains lists them", hidden))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// groupLines renders one line per apiVersion and scope; with collapse set,
+// lines with more than collapseThreshold kinds become a count line.
+func groupLines(resources []APIResource, collapse bool) []string {
 	var lines []string
 	for _, g := range groupAPIResources(resources) {
 		gv := schema.GroupVersion{Group: g.group, Version: g.version}.String()
+		if collapse && len(g.entries) > collapseThreshold {
+			lines = append(lines, fmt.Sprintf("%s %s: %d kinds; api_group=%s lists them", gv, scopeLabel(g.namespaced), len(g.entries), groupArg(g.group)))
+			continue
+		}
 		lines = append(lines, fmt.Sprintf("%s %s: %s", gv, scopeLabel(g.namespaced), strings.Join(g.entries, ", ")))
 	}
-	return strings.Join(lines, "\n")
+	return lines
+}
+
+// groupArg is the api_group value that selects group; the core group is "core".
+func groupArg(group string) string {
+	if group == "" {
+		return "core"
+	}
+	return group
 }

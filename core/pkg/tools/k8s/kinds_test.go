@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -213,6 +214,61 @@ apps/v1 cluster: x
 apps/v1 namespaced: deployments (deploy), statefulsets (sts,ss)`, got)
 	s.NotContains(got, "Deployment")
 	s.Equal("no resources", renderAPIResources(nil))
+}
+
+func (s *kindsTestSuite) TestReadable() {
+	s.True(APIResource{Verbs: []string{"create", "get"}}.Readable())
+	s.True(APIResource{Verbs: []string{"list"}}.Readable())
+	s.False(APIResource{Verbs: []string{"create"}}.Readable())
+	s.False(APIResource{}.Readable())
+}
+
+// kindsOf builds n readable synthetic kinds in one group.
+func kindsOf(group string, n int) []APIResource {
+	var rs []APIResource
+	for i := 0; i < n; i++ {
+		rs = append(rs, APIResource{Group: group, Version: "v1", Name: fmt.Sprintf("kind%ds", i), Namespaced: true, Verbs: []string{"get", "list"}})
+	}
+	return rs
+}
+
+func (s *kindsTestSuite) TestOverviewHidesUnreadable() {
+	rs := []APIResource{
+		{Group: "", Version: "v1", Name: "pods", Namespaced: true, ShortNames: []string{"po"}, Verbs: []string{"get", "list"}},
+		{Group: "authentication.k8s.io", Version: "v1", Name: "tokenreviews", Verbs: []string{"create"}},
+		{Group: "", Version: "v1", Name: "bindings", Namespaced: true},
+	}
+	got := renderAPIResourcesOverview(rs)
+	s.Equal("v1 namespaced: pods (po)\n2 unreadable kinds hidden (no get/list); api_group or name_contains lists them", got)
+	s.NotContains(got, "tokenreviews")
+	s.Equal("v1 namespaced: pods (po)", renderAPIResourcesOverview(rs[:1]))
+	s.Equal("no resources", renderAPIResourcesOverview(nil))
+}
+
+func (s *kindsTestSuite) TestOverviewCollapsesLargeLines() {
+	eight := renderAPIResourcesOverview(kindsOf("g.io", collapseThreshold))
+	s.Contains(eight, "kind7s")
+	s.NotContains(eight, "kinds;")
+	nine := renderAPIResourcesOverview(kindsOf("g.io", collapseThreshold+1))
+	s.Equal("g.io/v1 namespaced: 9 kinds; api_group=g.io lists them", nine)
+	s.Equal("v1 namespaced: 9 kinds; api_group=core lists them", renderAPIResourcesOverview(kindsOf("", 9)))
+}
+
+func (s *kindsTestSuite) TestOverviewSmallerThanFullListing() {
+	rs := append(kindsOf("a.io", 20), kindsOf("b.io", 3)...)
+	rs = append(rs, APIResource{Group: "c.io", Version: "v1", Name: "reviews", Verbs: []string{"create"}})
+	s.Less(len(renderAPIResourcesOverview(rs)), len(renderAPIResources(rs)))
+}
+
+func (s *kindsTestSuite) TestRenderAPIResourcesForPicksListing() {
+	rs := append(kindsOf("a.io", 9), APIResource{Group: "a.io", Version: "v1", Name: "reviews", Namespaced: true, Verbs: []string{"create"}})
+	s.Contains(renderAPIResourcesFor(rs, apiResourcesArgs{}), "9 kinds")
+	for _, args := range []apiResourcesArgs{{APIGroup: "a.io"}, {NameContains: "kind"}} {
+		got := renderAPIResourcesFor(rs, args)
+		s.Contains(got, "reviews")
+		s.Contains(got, "kind8s")
+		s.NotContains(got, "unreadable")
+	}
 }
 
 func (s *kindsTestSuite) TestGroupAPIResourcesOrdersVersions() {

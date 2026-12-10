@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,6 +129,11 @@ type APIResource struct {
 	ShortNames []string `json:"shortNames"`
 	Namespaced bool     `json:"namespaced"`
 	Verbs      []string `json:"verbs"`
+}
+
+// Readable reports whether the resource supports get or list.
+func (r APIResource) Readable() bool {
+	return slices.Contains(r.Verbs, "get") || slices.Contains(r.Verbs, "list")
 }
 
 // APIResourceFilter narrows APIResources. Group "" matches all groups; the
