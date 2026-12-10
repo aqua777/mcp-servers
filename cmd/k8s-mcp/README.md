@@ -41,7 +41,7 @@ The four HTTP flags are ignored with a warning on stderr when `--transport stdio
 |------|-------------|
 | `k8s_list_contexts` | Lists kubeconfig contexts, marking the active and allowed ones |
 | `k8s_use_context` | Switches the active context (in memory only; the one stateful tool) |
-| `k8s_api_resources` | Discovers resource kinds, short names and scope as grouped lines (`apps/v1 namespaced: deployments (deploy), ...`); `name_contains` filter; incomplete discovery is reported once |
+| `k8s_api_resources` | Discovers resource kinds, short names and scope as grouped lines (`apps/v1 namespaced: deployments (deploy), ...`); `name_contains` filter; incomplete discovery is reported once; the default hides kinds without get/list and collapses large groups (use `api_group` / `name_contains` to expand) |
 | `k8s_get_resources` | Lists or gets any resource kind (`output`: `summary` or `full`) |
 | `k8s_describe` | Object plus its events and owned children one level down |
 | `k8s_get_logs` | Container logs for a `pod`, a `workload` (`deployment/web`, unhealthy pods first, `max_pods`) or a `label_selector`; `all_containers`, `previous`, `tail_lines`, `since`, `timestamps`, `max_line_bytes` (default 400), server-side `grep` (`ignore_case`, `invert`); no `follow` |

@@ -251,7 +251,20 @@ func (s *kindsTestSuite) TestOverviewCollapsesLargeLines() {
 	s.NotContains(eight, "kinds;")
 	nine := renderAPIResourcesOverview(kindsOf("g.io", collapseThreshold+1))
 	s.Equal("g.io/v1 namespaced: 9 kinds; api_group=g.io lists them", nine)
-	s.Equal("v1 namespaced: 9 kinds; api_group=core lists them", renderAPIResourcesOverview(kindsOf("", 9)))
+}
+
+func (s *kindsTestSuite) TestOverviewNeverCollapsesCoreGroup() {
+	rs := append(kindsOf("", 9), kindsOf("g.io", 9)...)
+	got := renderAPIResourcesOverview(rs)
+	s.Contains(got, "v1 namespaced: kind0s, ")
+	s.Contains(got, "kind8s")
+	s.NotContains(got, "api_group=core")
+	s.Contains(got, "g.io/v1 namespaced: 9 kinds; api_group=g.io lists them")
+}
+
+func (s *kindsTestSuite) TestOverviewSingularUnreadable() {
+	rs := append(kindsOf("", 1), APIResource{Group: "x.io", Version: "v1", Name: "r", Verbs: []string{"create"}})
+	s.Contains(renderAPIResourcesOverview(rs), "1 unreadable kind hidden")
 }
 
 func (s *kindsTestSuite) TestOverviewSmallerThanFullListing() {

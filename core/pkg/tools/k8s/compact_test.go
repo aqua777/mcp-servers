@@ -773,3 +773,18 @@ func (s *compactTestSuite) TestProbeTextHTTPPath() {
 	}
 	s.Empty(probeText("readiness", nil))
 }
+
+func (s *compactTestSuite) TestSummariesRenderProbePathWithLeadingSlash() {
+	probe := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "ready", Port: intstr.FromInt32(4337)}}}
+	pod := s.pod()
+	pod.Spec.Containers[0].ReadinessProbe = probe
+	s.Contains(renderPodSummary(pod), "readiness: GET :4337/ready")
+
+	c := s.container()
+	c.ReadinessProbe = probe
+	d := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "web"},
+		Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{c}}}},
+	}
+	s.Contains(renderDeploymentSummary(d), "readiness: GET :4337/ready")
+}

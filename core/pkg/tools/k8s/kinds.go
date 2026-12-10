@@ -465,18 +465,23 @@ func renderAPIResourcesOverview(resources []APIResource) string {
 	}
 	lines := groupLines(readable, true)
 	if hidden := len(resources) - len(readable); hidden > 0 {
-		lines = append(lines, fmt.Sprintf("%d unreadable kinds hidden (no get/list); api_group or name_contains lists them", hidden))
+		noun := "kinds"
+		if hidden == 1 {
+			noun = "kind"
+		}
+		lines = append(lines, fmt.Sprintf("%d unreadable %s hidden (no get/list); api_group or name_contains lists them", hidden, noun))
 	}
 	return strings.Join(lines, "\n")
 }
 
 // groupLines renders one line per apiVersion and scope; with collapse set,
-// lines with more than collapseThreshold kinds become a count line.
+// non-core lines with more than collapseThreshold kinds become a count line;
+// the core group (pods, services, ...) is always listed in full.
 func groupLines(resources []APIResource, collapse bool) []string {
 	var lines []string
 	for _, g := range groupAPIResources(resources) {
 		gv := schema.GroupVersion{Group: g.group, Version: g.version}.String()
-		if collapse && len(g.entries) > collapseThreshold {
+		if collapse && g.group != "" && len(g.entries) > collapseThreshold {
 			lines = append(lines, fmt.Sprintf("%s %s: %d kinds; api_group=%s lists them", gv, scopeLabel(g.namespaced), len(g.entries), groupArg(g.group)))
 			continue
 		}

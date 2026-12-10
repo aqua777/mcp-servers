@@ -361,7 +361,7 @@ func (s *resourcesTestSuite) TestHandlerAPIResourcesOverviewHidesUnreadable() {
 	txt := resultText(callTool(s.T(), cs, ToolAPIResources, nil))
 	s.Contains(txt, "example.com/v1 namespaced: widgets (wd)")
 	s.NotContains(txt, "reviews")
-	s.Contains(txt, "1 unreadable kinds hidden")
+	s.Contains(txt, "1 unreadable kind hidden")
 
 	for _, args := range []map[string]any{{"api_group": "example.com"}, {"name_contains": "review"}} {
 		txt = resultText(callTool(s.T(), cs, ToolAPIResources, args))
