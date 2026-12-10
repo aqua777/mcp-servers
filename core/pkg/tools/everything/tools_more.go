@@ -104,3 +104,49 @@ func handleGetStructuredContent(ctx context.Context, request *mcp.CallToolReques
 		},
 	}, nil
 }
+
+// registerMoreTools registers the image, annotated-message and structured-content demo tools.
+func registerMoreTools(server *mcp.Server) {
+	server.AddTool(&mcp.Tool{
+		Name:        "get-tiny-image",
+		Description: "Returns the MCP logo as a tiny PNG image",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+	}, handleGetTinyImage)
+
+	server.AddTool(&mcp.Tool{
+		Name:        "get-annotated-message",
+		Description: "Demonstrates how annotations can be used to provide metadata about content",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"messageType": map[string]any{
+					"type":        "string",
+					"enum":        []string{"error", "success", "debug"},
+					"description": "Type of message to demonstrate different annotation patterns",
+				},
+				"includeImage": map[string]any{
+					"type":        "boolean",
+					"description": "Whether to include an example image",
+					"default":     false,
+				},
+			},
+			"required": []string{"messageType"},
+		},
+	}, handleGetAnnotatedMessage)
+
+	server.AddTool(&mcp.Tool{
+		Name:        "get-structured-content",
+		Description: "Returns structured weather data for New York, Chicago or Los Angeles",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"location": map[string]any{
+					"type":        "string",
+					"enum":        []string{"New York", "Chicago", "Los Angeles"},
+					"description": "Choose city",
+				},
+			},
+			"required": []string{"location"},
+		},
+	}, handleGetStructuredContent)
+}

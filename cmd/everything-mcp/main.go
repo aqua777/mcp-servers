@@ -34,6 +34,12 @@ func runEverythingServer(args []string) error {
 		GzipAllowedDomains:     "",
 	}
 
+	// Flags and environment variables (via krait) override the defaults.
+	cfg.Port = krait.GetInt("app.port")
+	cfg.GzipMaxFetchSize = krait.GetInt("app.gzip-max-fetch-size")
+	cfg.GzipMaxFetchTimeMillis = krait.GetInt("app.gzip-max-fetch-time-millis")
+	cfg.GzipAllowedDomains = krait.GetString("app.gzip-allowed-domains")
+
 	if len(args) > 0 {
 		cfg.Transport = args[0]
 	}
