@@ -32,7 +32,7 @@ func TestMainTestSuite(t *testing.T) {
 
 var flagEnvVars = []string{
 	"K8S_CONTEXT", "K8S_ALLOWED_CONTEXTS", "K8S_ALLOWED_NAMESPACES", "K8S_OUTPUT_FORMAT",
-	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT", "K8S_TRANSPORT", "K8S_LISTEN", "K8S_AUTH_TOKEN", "K8S_SESSION_TIMEOUT",
+	"K8S_AI_MODE", "K8S_REQUEST_TIMEOUT", "K8S_TRANSPORT", "K8S_LISTEN", "K8S_MCP_AUTH_TOKEN", "K8S_SESSION_TIMEOUT",
 }
 
 // SetupTest clears krait state and any ambient K8S_* variables.
@@ -321,7 +321,7 @@ func (s *MainTestSuite) TestWarnIgnoredHTTPFlags() {
 		s.Contains(text, flag)
 	}
 
-	s.T().Setenv("K8S_AUTH_TOKEN", "from-env")
+	s.T().Setenv("K8S_MCP_AUTH_TOKEN", "from-env")
 	n, _ = s.warnings()
 	s.Equal(1, n, "env-supplied values count as supplied")
 }
@@ -409,7 +409,7 @@ func (s *MainTestSuite) TestDocsLinksResolveAndStatus() {
 
 	readme, err := os.ReadFile(filepath.Join(root, "cmd", "k8s-mcp", "README.md"))
 	s.Require().NoError(err)
-	for _, want := range []string{"--transport", "--listen", "--auth-token", "--session-timeout", "K8S_AUTH_TOKEN", "claude mcp add --transport http", "process list", "reverse proxy"} {
+	for _, want := range []string{"--transport", "--listen", "--auth-token", "--session-timeout", "K8S_MCP_AUTH_TOKEN", "claude mcp add --transport http", "process list", "reverse proxy"} {
 		s.Contains(string(readme), want)
 	}
 

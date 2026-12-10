@@ -126,7 +126,7 @@ func (s *ConfigTestSuite) TestHTTPConfigFromFlags() {
 
 func (s *ConfigTestSuite) TestHTTPConfigFromEnv() {
 	s.T().Setenv("K8S_LISTEN", "0.0.0.0:9001")
-	s.T().Setenv("K8S_AUTH_TOKEN", "from-env")
+	s.T().Setenv("K8S_MCP_AUTH_TOKEN", "from-env")
 	cfg, err := s.configFor()
 	s.Require().NoError(err)
 	s.Equal("0.0.0.0:9001", cfg.Listen)

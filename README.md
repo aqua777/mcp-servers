@@ -74,7 +74,7 @@ go build -o /tmp/git-mcp ./cmd/git-mcp
 go build -o /tmp/k8s-mcp ./cmd/k8s-mcp
 /tmp/k8s-mcp --ai-mode                    # read-only, current kubeconfig context
 /tmp/k8s-mcp --context staging --allowed-namespaces web,api
-K8S_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --ai-mode   # Streamable HTTP at 127.0.0.1:8080/mcp
+K8S_MCP_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --ai-mode   # Streamable HTTP at 127.0.0.1:8080/mcp
 
 go build -o /tmp/everything ./cmd/everything
 /tmp/everything sse   # or: stdio | streamableHttp

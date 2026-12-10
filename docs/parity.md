@@ -418,9 +418,9 @@ There is no reference Kubernetes server in the upstream MCP repository; this ser
 
 #### Transport
 - stdio (default) and Streamable HTTP (`--transport http`) served at `/mcp`, plus an unauthenticated `GET /healthz`; klog is redirected to stderr in both modes.
-- HTTP mode: `--listen` (default `127.0.0.1:8080`), `--auth-token` / `K8S_AUTH_TOKEN` (constant-time bearer check, mandatory for non-loopback binds), `--session-timeout` (default `30m`). Loopback binds also reject non-loopback `Host` headers (DNS-rebinding guard).
+- HTTP mode: `--listen` (default `127.0.0.1:8080`), `--auth-token` / `K8S_MCP_AUTH_TOKEN` (constant-time bearer check, mandatory for non-loopback binds), `--session-timeout` (default `30m`). Loopback binds also reject non-loopback `Host` headers (DNS-rebinding guard).
 - One server instance per MCP session, so `k8s_use_context` is isolated per session. Graceful shutdown on SIGINT/SIGTERM (5 s grace, then open streams are closed).
-- No TLS (use a reverse proxy), CORS, rate limiting or multiple tokens. A command-line `--auth-token` is visible in the process list; prefer `K8S_AUTH_TOKEN`.
+- No TLS (use a reverse proxy), CORS, rate limiting or multiple tokens. A command-line `--auth-token` is visible in the process list; prefer `K8S_MCP_AUTH_TOKEN`.
 
 ### 🔄 Known Differences (vs `kubectl`)
 

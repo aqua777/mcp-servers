@@ -190,7 +190,7 @@ func newApp(run func([]string) error) *krait.Command {
 		WithString(keyMaxOutputBytes, "Non-log output cap, positive integer bytes (default 262144)", "max-output-bytes", "").
 		WithString(keyTransport, "Transport: stdio or http", "transport", "K8S_TRANSPORT", transportStdio).
 		WithString(keyListen, "HTTP bind address, HTTP mode only (default 127.0.0.1:8080); non-loopback addresses require --auth-token", "listen", "K8S_LISTEN").
-		WithString(keyAuthToken, "Bearer token for HTTP mode; prefer K8S_AUTH_TOKEN, command-line values are visible in the process list", "auth-token", "K8S_AUTH_TOKEN").
+		WithString(keyAuthToken, "Bearer token for HTTP mode; prefer K8S_MCP_AUTH_TOKEN, command-line values are visible in the process list", "auth-token", "K8S_MCP_AUTH_TOKEN").
 		WithString(keySessionTimeout, "Idle MCP session expiry, HTTP mode only, Go duration such as 90s or 2h (default 30m)", "session-timeout", "K8S_SESSION_TIMEOUT").
 		WithRun(run)
 }

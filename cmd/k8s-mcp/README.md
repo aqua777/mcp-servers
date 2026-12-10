@@ -28,7 +28,7 @@ A read-only Kubernetes MCP server served over stdio or Streamable HTTP. It lets 
 | `--max-output-bytes` | | | Non-log output cap, positive integer bytes (default `262144`) |
 | `--transport` | | `K8S_TRANSPORT` | `stdio` (default) or `http`; anything else is a startup error |
 | `--listen` | | `K8S_LISTEN` | HTTP bind address, HTTP mode only (default `127.0.0.1:8080`) |
-| `--auth-token` | | `K8S_AUTH_TOKEN` | Bearer token required on `/mcp`, HTTP mode only. Mandatory when `--listen` is not loopback |
+| `--auth-token` | | `K8S_MCP_AUTH_TOKEN` | Bearer token required on `/mcp`, HTTP mode only. Mandatory when `--listen` is not loopback |
 | `--session-timeout` | | `K8S_SESSION_TIMEOUT` | Idle MCP session expiry, Go duration such as `90s` or `2h`, HTTP mode only (default `30m`) |
 
 Numeric flags are validated only when provided: an explicit zero or negative value, or `--output yaml`, is a startup error. Positional arguments are rejected. `klog` output from client-go goes to stderr; stdout carries only MCP frames. SIGINT and SIGTERM stop the server (in HTTP mode: graceful shutdown, then open streams are closed).
@@ -68,7 +68,7 @@ Start the server first, then point the agent at it:
 
 ```bash
 # Prefer the environment variable: see the security notes below
-K8S_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --listen 127.0.0.1:8080 --ai-mode
+K8S_MCP_AUTH_TOKEN=s3cret /tmp/k8s-mcp --transport http --listen 127.0.0.1:8080 --ai-mode
 
 # Register with Claude Code (http: the agent connects to the running server)
 claude mcp add --transport http k8s http://127.0.0.1:8080/mcp --header "Authorization: Bearer s3cret"
@@ -79,8 +79,8 @@ The endpoint is `/mcp`; `GET /healthz` answers `200 ok` without authentication a
 ### HTTP security notes
 
 - **Loopback by default.** `--listen` defaults to `127.0.0.1:8080`. On a loopback bind the token is optional, but requests whose `Host` header is not loopback are rejected (DNS-rebinding protection).
-- **Non-loopback needs a token.** Binding to anything else (for example `0.0.0.0:8080`) without `--auth-token` / `K8S_AUTH_TOKEN` is a startup error. A request without a matching `Authorization: Bearer <token>` header gets `401`; the comparison is constant-time.
-- **Token in the process list.** A value passed as `--auth-token` on the command line is visible to other local users in the process list (`ps`). Prefer the `K8S_AUTH_TOKEN` environment variable.
+- **Non-loopback needs a token.** Binding to anything else (for example `0.0.0.0:8080`) without `--auth-token` / `K8S_MCP_AUTH_TOKEN` is a startup error. A request without a matching `Authorization: Bearer <token>` header gets `401`; the comparison is constant-time.
+- **Token in the process list.** A value passed as `--auth-token` on the command line is visible to other local users in the process list (`ps`). Prefer the `K8S_MCP_AUTH_TOKEN` environment variable.
 - **No TLS.** The server speaks plain HTTP and the token travels in clear text. Do not expose it directly; terminate TLS in a reverse proxy (nginx, Caddy, an ingress) in front of it.
 - **Whoever can reach the port acts with your kubeconfig identity** (read-only, but with your read permissions). Keep it on loopback unless you need otherwise.
 - Not supported: SSE transport, CORS, rate limiting, multiple tokens.

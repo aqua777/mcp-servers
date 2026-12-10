@@ -147,7 +147,7 @@ func validateHTTPConfig(cfg httpConfig) error {
 		return fmt.Errorf("--listen: %w", err)
 	}
 	if !loopback && cfg.Token == "" {
-		return fmt.Errorf("--auth-token (or K8S_AUTH_TOKEN) is required: bind address %q is reachable from other hosts", cfg.Listen)
+		return fmt.Errorf("--auth-token (or K8S_MCP_AUTH_TOKEN) is required: bind address %q is reachable from other hosts", cfg.Listen)
 	}
 	return nil
 }
