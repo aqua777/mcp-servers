@@ -183,3 +183,14 @@ func (s *kindsTestSuite) TestFlattenResourceLists() {
 	s.Equal("v9", got[1].Version)
 	s.Empty(flattenResourceLists(nil))
 }
+
+func (s *kindsTestSuite) TestEmptyDiscoveryYieldsEmptyList() {
+	c, _ := newRoutedCluster(s.T(), Options{}, map[string]stubResponse{
+		"/api":  {Body: `{"kind":"APIVersions","versions":[]}`},
+		"/apis": {Body: `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`},
+	})
+	got, err := c.APIResources(context.Background(), APIResourceFilter{})
+	s.Require().NoError(err)
+	s.NotNil(got)
+	s.Empty(got)
+}

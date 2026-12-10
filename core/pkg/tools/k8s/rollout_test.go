@@ -139,3 +139,13 @@ func (s *rolloutTestSuite) TestHandlerErrorsAndScope() {
 	s.Contains(resultText(res), "NotFound")
 	s.True(callTool(s.T(), cs, ToolRolloutStatus, map[string]any{"kind": "deploy"}).IsError)
 }
+
+func (s *rolloutTestSuite) TestHandlerReportsKindMismatchFromServer() {
+	// The server returns a Pod body for a Deployment request; rolloutVerdict rejects it.
+	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{
+		"/apis/apps/v1/namespaces/default/deployments/web": {Body: jsonBody(s.T(), objDoc("Pod", "web", "p1", ""))},
+	})
+	res := callTool(s.T(), cs, ToolRolloutStatus, map[string]any{"kind": "deploy", "name": "web"})
+	s.True(res.IsError)
+	s.Contains(resultText(res), "Deployment, StatefulSet and DaemonSet")
+}

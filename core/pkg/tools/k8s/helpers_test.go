@@ -37,6 +37,9 @@ import (
 //  4. HOME override for ~/.kube/config cannot be exercised because
 //     clientcmd.RecommendedHomeFile is computed once at package init; the test
 //     asserts the loader targets that constant instead.
+//  5. describe.go resolveObjectRequest: the resolveNamespace error branch needs
+//     AllNamespaces or both namespace and all_namespaces, which this helper never
+//     sets (it only passes name and namespace), so it is unreachable by design.
 
 // recordedRequest is one request seen by the fake API server.
 type recordedRequest struct {

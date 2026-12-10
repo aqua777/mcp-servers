@@ -176,3 +176,15 @@ func (s *describeTestSuite) TestNamespaceNotAllowedAndChildListError() {
 	s.True(res.IsError)
 	s.Contains(resultText(res), "Forbidden")
 }
+
+func (s *describeTestSuite) TestChildKindMissingFromDiscovery() {
+	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{
+		"/apis/apps/v1": {Body: jsonBody(s.T(), map[string]any{"kind": "APIResourceList", "groupVersion": "apps/v1", "resources": []any{
+			apiResourceDoc("deployments", "Deployment", true, "deploy"),
+		}})},
+		"/apis/apps/v1/namespaces/default/deployments/web": {Body: jsonBody(s.T(), objDoc("Deployment", "web", "d1", ""))},
+		"/api/v1/namespaces/default/events":                eventListBody(s.T()),
+	})
+	res := callTool(s.T(), cs, ToolDescribe, map[string]any{"kind": "deploy", "name": "web"})
+	s.True(res.IsError)
+}

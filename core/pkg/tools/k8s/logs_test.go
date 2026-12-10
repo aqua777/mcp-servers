@@ -3,6 +3,8 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -215,4 +217,22 @@ func (s *logsTestSuite) TestLogStreamErrorIsReported() {
 	text, isErr := call(map[string]any{"pod": "web-1"})
 	s.True(isErr)
 	s.Contains(text, "Forbidden")
+}
+
+func (s *logsTestSuite) TestLogBodyReadFailure() {
+	pod := podWithContainers(s.T(), []string{"app"}, nil, nil).Body
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == logPath {
+			// Declare more bytes than are sent so the body read fails mid-stream.
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("partial"))
+			return
+		}
+		_, _ = w.Write([]byte(pod))
+	}))
+	s.T().Cleanup(srv.Close)
+	c := mustCluster(s.T(), Options{Kubeconfig: writeKubeconfig(s.T(), testKubeconfig(srv.URL, "a", "a"))})
+	_, err := c.Logs(context.Background(), LogRequest{Pod: "web-1"})
+	s.Require().Error(err)
 }
