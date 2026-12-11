@@ -227,6 +227,58 @@ func (s *capacityTestSuite) TestRenderFooterHintsOtherSort() {
 	s.Contains(renderUsageRows(rows, targetPods, false, 2, sortByMemory), "try sort_by=cpu]")
 }
 
+func (s *capacityTestSuite) TestRenderFooterHintsPressureForNodes() {
+	rows := []usageRow{{Name: "n1"}, {Name: "n2"}}
+	s.Contains(renderUsageRows(rows, targetNodes, false, 5, sortByCPU), "[showing 2 of 5 by cpu; raise limit or try sort_by=pressure]")
+	s.Contains(renderUsageRows(rows, targetNodes, false, 5, sortByMemory), "try sort_by=pressure]")
+	s.Contains(renderUsageRows(rows, targetNodes, false, 5, sortByPressure), "[showing 2 of 5 by pressure; raise limit or try sort_by=cpu]")
+	s.Contains(renderUsageRows(rows, targetPods, false, 5, sortByCPU), "try sort_by=memory]")
+}
+
+func (s *capacityTestSuite) TestPressureOf() {
+	alloc := resourceTotals{CPUMilli: 1000, MemoryBytes: 1000}
+	use := func(cpu, mem int64, a resourceTotals) usageRow {
+		return usageRow{Usage: resourceTotals{CPUMilli: cpu, MemoryBytes: mem}, Allocatable: a}
+	}
+	s.InDelta(0.9, pressureOf(use(900, 400, alloc)), 1e-9)
+	s.InDelta(0.95, pressureOf(use(100, 950, alloc)), 1e-9)
+	s.Equal(-1.0, pressureOf(use(900, 400, resourceTotals{})))
+	s.InDelta(0.9, pressureOf(use(900, 999, resourceTotals{CPUMilli: 1000})), 1e-9)
+	s.InDelta(0.5, pressureOf(use(900, 500, resourceTotals{MemoryBytes: 1000})), 1e-9)
+}
+
+func (s *capacityTestSuite) TestSortUsageRowsByPressure() {
+	alloc := resourceTotals{CPUMilli: 1000, MemoryBytes: 1000}
+	mk := func(name string, cpu, mem int64, a resourceTotals) usageRow {
+		return usageRow{Name: name, Usage: resourceTotals{CPUMilli: cpu, MemoryBytes: mem}, Allocatable: a}
+	}
+	rows := []usageRow{
+		mk("unknown", 5000, 5000, resourceTotals{}), mk("warm", 600, 300, alloc),
+		mk("tie-b", 500, 100, alloc), mk("hot", 100, 950, alloc), mk("tie-a", 100, 500, alloc),
+	}
+	sortUsageRows(rows, sortByCPU)
+	s.Equal("unknown", rows[0].Name)
+	sortUsageRows(rows, sortByPressure)
+	s.Equal([]string{"hot", "warm", "tie-a", "tie-b", "unknown"}, usageNames(rows))
+}
+
+func (s *capacityTestSuite) TestRenderNodeSuffix() {
+	const suffix = ".us-west-2.compute.internal"
+	rows := []usageRow{{Name: "ip-10-0-1-1" + suffix}, {Name: "ip-10-0-1-2" + suffix}, {Name: "other.example.com"}}
+	text := renderUsageRows(rows[:2], targetNodes, false, 3, sortByCPU)
+	s.Contains(text, "\nip-10-0-1-1\t0m")
+	s.NotContains(text, "ip-10-0-1-1"+suffix)
+	s.Contains(text, "\nNAME: suffix \""+suffix+"\" stripped\n[showing 2 of 3")
+	s.Equal("ip-10-0-1-1"+suffix, rows[0].Name, "rows keep the full name")
+
+	mixed := renderUsageRows(rows, targetNodes, false, 3, sortByCPU)
+	s.Contains(mixed, "ip-10-0-1-1"+suffix)
+	s.NotContains(mixed, "suffix")
+	s.NotContains(renderUsageRows(rows[:1], targetNodes, false, 1, sortByCPU), "suffix")
+	s.NotContains(renderUsageRows(rows[:2], targetPods, false, 2, sortByCPU), "suffix")
+	s.Contains(renderUsageRows(rows[:2], targetPods, false, 2, sortByCPU), "ip-10-0-1-1"+suffix)
+}
+
 func (s *capacityTestSuite) TestLimitRows() {
 	rows := make([]usageRow, 40)
 	s.Len(limitRows(rows, 0), defaultTopLimit)
@@ -356,9 +408,9 @@ func (s *capacityTestSuite) TestRenderNodePodsOrderAndMarks() {
 	lines := renderNodePods("node-1", pods, defaultNodePods)
 	s.Equal([]string{
 		"Pods on node (3):",
-		"  a/big  cpu 250m  mem 1024Mi  restarts 3  Running not ready",
-		"  a/same  cpu 100m  mem 64Mi  restarts 1  Running",
-		"  b/same  cpu 100m  mem 64Mi  restarts 1  Running",
+		"  a/big  req cpu 250m  req mem 1024Mi  restarts 3  Running not ready",
+		"  a/same  req cpu 100m  req mem 64Mi  restarts 1  Running",
+		"  b/same  req cpu 100m  req mem 64Mi  restarts 1  Running",
 	}, lines)
 }
 

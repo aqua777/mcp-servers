@@ -121,8 +121,8 @@ func (s *scopeTestSuite) TestValidateSelector() {
 
 func (s *scopeTestSuite) TestValidateGetArgs() {
 	ok := GetRequest{Name: "web", Namespace: "prod", LabelSelector: "a=b", FieldSelector: "x=y", Limit: 5}
-	s.NoError(validateGetArgs("pods", ok, ""))
-	s.NoError(validateGetArgs("pods", ok, outputFull))
+	s.NoError(validateGetArgs("pods", ok, "", false))
+	s.NoError(validateGetArgs("pods", ok, outputFull, false))
 	cases := []struct {
 		kind    string
 		req     GetRequest
@@ -138,9 +138,40 @@ func (s *scopeTestSuite) TestValidateGetArgs() {
 		{"pods", ok, "verbose", `"verbose"`},
 	}
 	for _, tc := range cases {
-		err := validateGetArgs(tc.kind, tc.req, tc.output)
+		err := validateGetArgs(tc.kind, tc.req, tc.output, false)
 		s.Require().Error(err, tc.wantErr)
 		s.Contains(err.Error(), tc.wantErr)
+	}
+}
+
+func (s *scopeTestSuite) TestValidateGetArgsProblemsOnly() {
+	s.NoError(validateGetArgs("pods", GetRequest{Limit: -1, AllNamespaces: true}, "", true))
+	s.NoError(validateGetArgs("pods", GetRequest{Limit: 5}, outputWide, true))
+	cases := []struct {
+		req     GetRequest
+		output  string
+		wantErr string
+	}{
+		{GetRequest{Name: "web"}, "", `"name"`},
+		{GetRequest{Continue: "tok"}, "", `"continue"`},
+		{GetRequest{}, outputFull, `"output"`},
+		{GetRequest{Limit: -2}, "", `"limit"`},
+	}
+	for _, tc := range cases {
+		err := validateGetArgs("pods", tc.req, tc.output, true)
+		s.Require().Error(err, tc.wantErr)
+		s.Contains(err.Error(), tc.wantErr)
+		s.Contains(err.Error(), reasonInvalidArgument)
+	}
+	s.Error(validateGetArgs("pods", GetRequest{Limit: -1}, "", false))
+}
+
+func (s *scopeTestSuite) TestRequirePodsKind() {
+	s.NoError(requirePodsKind(APIResource{Name: "pods", Version: "v1"}))
+	for _, r := range []APIResource{{Name: "deployments", Group: "apps"}, {Name: "pods", Group: "metrics.k8s.io"}} {
+		err := requirePodsKind(r)
+		s.Require().Error(err)
+		s.Contains(err.Error(), "problems_only")
 	}
 }
 
@@ -186,6 +217,14 @@ func (s *scopeTestSuite) TestDiagnosticArgumentRules() {
 	for _, sortBy := range []string{"", "cpu", "memory", "name"} {
 		s.NoError(validateTopArgs(topArgs{Target: "pods", SortBy: sortBy}), sortBy)
 	}
+	for _, sortBy := range []string{"cpu", "memory", "name", "pressure"} {
+		s.NoError(validateTopArgs(topArgs{Target: "nodes", SortBy: sortBy}), sortBy)
+	}
+	err := validateTopArgs(topArgs{Target: "pods", SortBy: "pressure"})
+	s.ErrorContains(err, `sort_by "pressure" applies to target "nodes" only`)
+	var apiErr *APIError
+	s.Require().ErrorAs(err, &apiErr)
+	s.Equal("InvalidArgument", apiErr.Reason)
 	s.NoError(validateTopArgs(topArgs{Target: "pods", Limit: noTopLimit}))
 	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", SortBy: "bogus"}), "sort_by")
 	s.ErrorContains(validateTopArgs(topArgs{Target: "pods", Limit: -2}), "limit")

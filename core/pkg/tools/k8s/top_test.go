@@ -144,7 +144,7 @@ func (s *topTestSuite) TestCustomLimitSortByMemoryAndName() {
 func (s *topTestSuite) TestInvalidSortAndLimit() {
 	cs, api := serveTools(s.T(), Options{}, nil)
 	for _, args := range []map[string]any{
-		{"target": "pods", "sort_by": "bogus"}, {"target": "pods", "limit": -2},
+		{"target": "pods", "sort_by": "bogus"}, {"target": "pods", "limit": -2}, {"target": "pods", "sort_by": "pressure"},
 	} {
 		res := callTool(s.T(), cs, ToolTop, args)
 		s.True(res.IsError, args)
@@ -265,4 +265,58 @@ func (s *topTestSuite) TestJSONFormat() {
 		Requests: resourceTotals{CPUMilli: 1000, MemoryBytes: 512 << 20},
 		Limits:   resourceTotals{MemoryBytes: 1024 << 20},
 	}}}, env.Data)
+}
+
+// twoSuffixedNodes serves node metrics and allocatable for two nodes sharing a domain suffix;
+// the first has the higher CPU, the second the higher memory pressure.
+func (s *topTestSuite) twoSuffixedNodes() map[string]stubResponse {
+	const suffix = ".us-west-2.compute.internal"
+	node := func(name, cpu, mem string) (map[string]any, map[string]any) {
+		return map[string]any{"metadata": map[string]any{"name": name}, "usage": map[string]any{"cpu": cpu, "memory": mem}},
+			map[string]any{"kind": "Node", "metadata": map[string]any{"name": name},
+				"status": map[string]any{"allocatable": map[string]any{"cpu": "4", "memory": "8Gi"}}}
+	}
+	m1, n1 := node("ip-10-0-1-1"+suffix, "2000m", "1Gi")
+	m2, n2 := node("ip-10-0-1-2"+suffix, "500m", "7Gi")
+	return map[string]stubResponse{
+		nodeMetricsPath: {Body: jsonBody(s.T(), map[string]any{"items": []any{m1, m2}})},
+		nodeListPath:    listBody(s.T(), "NodeList", n1, n2),
+	}
+}
+
+func (s *topTestSuite) TestNodesLimitSuffixComputedOverShownRows() {
+	const suffix = ".us-west-2.compute.internal"
+	node := func(name, cpu string) (map[string]any, map[string]any) {
+		return map[string]any{"metadata": map[string]any{"name": name}, "usage": map[string]any{"cpu": cpu, "memory": "1Gi"}},
+			map[string]any{"kind": "Node", "metadata": map[string]any{"name": name},
+				"status": map[string]any{"allocatable": map[string]any{"cpu": "4", "memory": "8Gi"}}}
+	}
+	m1, n1 := node("ip-10-0-1-1"+suffix, "3000m")
+	m2, n2 := node("ip-10-0-1-2"+suffix, "2000m")
+	m3, n3 := node("other.example.com", "100m")
+	cs, _ := serveTools(s.T(), Options{}, map[string]stubResponse{
+		nodeMetricsPath: {Body: jsonBody(s.T(), map[string]any{"items": []any{m1, m2, m3}})},
+		nodeListPath:    listBody(s.T(), "NodeList", n1, n2, n3),
+	})
+	text := topText(callTool(s.T(), cs, ToolTop, map[string]any{"target": "nodes", "limit": 2}))
+	s.NotContains(text, "other.example.com")
+	s.Contains(text, "\nip-10-0-1-1\t")
+	s.Contains(text, "\nNAME: suffix \""+suffix+"\" stripped\n[showing 2 of 3")
+}
+
+func (s *topTestSuite) TestNodesStripSuffixAndSortByPressure() {
+	cs, _ := serveTools(s.T(), Options{}, s.twoSuffixedNodes())
+	lines := strings.Split(topText(callTool(s.T(), cs, ToolTop, map[string]any{"target": "nodes", "sort_by": "pressure"})), "\n")
+	s.Require().Len(lines, 4)
+	s.True(strings.HasPrefix(lines[1], "ip-10-0-1-2\t"), lines[1])
+	s.True(strings.HasPrefix(lines[2], "ip-10-0-1-1\t"), lines[2])
+	s.Equal(`NAME: suffix ".us-west-2.compute.internal" stripped`, lines[3])
+
+	cs, _ = serveTools(s.T(), Options{}, s.twoSuffixedNodes())
+	res := callTool(s.T(), cs, ToolTop, map[string]any{"target": "nodes", "format": "json"})
+	var env struct {
+		Data topData `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(topText(res)), &env))
+	s.Equal("ip-10-0-1-1.us-west-2.compute.internal", env.Data.Rows[0].Name)
 }

@@ -134,7 +134,7 @@ func topTool() *mcp.Tool {
 				"all_namespaces": map[string]any{"type": "boolean", "description": "Pods across all namespaces"},
 				"label_selector": map[string]any{"type": "string", "description": "Label selector, e.g. app=web"},
 				"format":         formatProperty(),
-				"sort_by":        map[string]any{"type": "string", "enum": []string{sortByCPU, sortByMemory, sortByName}, "description": "Row order: cpu or memory descending, name ascending; default cpu"},
+				"sort_by":        map[string]any{"type": "string", "enum": []string{sortByCPU, sortByMemory, sortByPressure, sortByName}, "description": "Row order: cpu or memory descending, pressure (higher of CPU% and MEM% of allocatable, descending; nodes only), name ascending; default cpu"},
 				"limit":          map[string]any{"type": "integer", "minimum": noTopLimit, "description": "Rows returned; default 25, -1 returns all; a footer states how many were cut"},
 				"containers":     map[string]any{"type": "boolean", "description": "Pods only: one row per container (pod/container) instead of one row per pod"},
 			},

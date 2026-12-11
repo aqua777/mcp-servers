@@ -301,7 +301,7 @@ func (s *describeTestSuite) TestNodeShowsAllocationAndPods() {
 	s.Contains(text, "  pods 2/58")
 	s.Contains(text, "Pods on node (2):")
 	s.Less(strings.Index(text, "default/web-2"), strings.Index(text, "default/web-1"))
-	s.Contains(text, "default/web-2  cpu 100m  mem 1024Mi  restarts 0  Running not ready")
+	s.Contains(text, "default/web-2  req cpu 100m  req mem 1024Mi  restarts 0  Running not ready")
 	s.Equal(nodeSelector, api.queryOf(s.T(), allPodsPath).Get("fieldSelector"))
 }
 

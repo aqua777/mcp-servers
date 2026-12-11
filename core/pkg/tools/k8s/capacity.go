@@ -30,6 +30,8 @@ const (
 	sortByCPU    = "cpu"
 	sortByMemory = "memory"
 	sortByName   = "name"
+	// sortByPressure orders nodes by the higher of CPU% and MEM% of allocatable.
+	sortByPressure = "pressure"
 )
 
 // bytesPerMiB converts memory bytes to the MiB shown in tables.
@@ -201,8 +203,24 @@ func nodeUsageRows(usage []NodeUsage, nodes map[string]*corev1.Node) []usageRow 
 	return rows
 }
 
+// pressureOf returns the higher of the row's CPU and memory usage as a
+// fraction of allocatable (1.0 is 100%). It returns -1 when neither
+// denominator is known, so such rows sort last. A row with only one known
+// denominator uses that one.
+func pressureOf(r usageRow) float64 {
+	pressure := -1.0
+	if r.Allocatable.CPUMilli > 0 {
+		pressure = max(pressure, float64(r.Usage.CPUMilli)/float64(r.Allocatable.CPUMilli))
+	}
+	if r.Allocatable.MemoryBytes > 0 {
+		pressure = max(pressure, float64(r.Usage.MemoryBytes)/float64(r.Allocatable.MemoryBytes))
+	}
+	return pressure
+}
+
 // sortUsageRows orders rows by sortBy ("cpu" or "memory": usage descending;
-// "name": ascending), ties broken by name. It sorts in place.
+// "pressure": pressureOf descending; "name": ascending), ties broken by
+// namespace and name. It sorts in place.
 func sortUsageRows(rows []usageRow, sortBy string) {
 	byName := func(a, b usageRow) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
@@ -213,6 +231,8 @@ func sortUsageRows(rows []usageRow, sortBy string) {
 			return cmp.Or(cmp.Compare(b.Usage.CPUMilli, a.Usage.CPUMilli), byName(a, b))
 		case sortByMemory:
 			return cmp.Or(cmp.Compare(b.Usage.MemoryBytes, a.Usage.MemoryBytes), byName(a, b))
+		case sortByPressure:
+			return cmp.Or(cmp.Compare(pressureOf(b), pressureOf(a)), byName(a, b))
 		}
 		return byName(a, b)
 	})
@@ -234,8 +254,11 @@ func limitRows(rows []usageRow, limit int) []usageRow {
 // columns [NAMESPACE] NAME CPU CPU%REQ MEM MEM%REQ MEM%LIM; node tables have
 // NAME CPU CPU% MEM MEM%, with percentages of allocatable. Missing
 // denominators render "-". When shown < total a footer line reads
-// "[showing N of M by <sortBy>; raise limit or try sort_by=memory]" (sort_by=cpu
-// when already sorted by memory). NAMESPACE appears only when withNamespace is true.
+// "[showing N of M by <sortBy>; raise limit or try sort_by=<other>]": pods
+// suggest memory (cpu when sorted by memory), nodes suggest pressure (cpu when
+// sorted by pressure). Node tables drop the domain suffix shared by the shown
+// names and state it once in a "NAME: suffix" line before the footer.
+// NAMESPACE appears only when withNamespace is true.
 func renderUsageRows(rows []usageRow, target string, withNamespace bool, total int, sortBy string) string {
 	header := []string{"NAME", "CPU", "CPU%REQ", "MEM", "MEM%REQ", "MEM%LIM"}
 	if target == targetNodes {
@@ -245,9 +268,13 @@ func renderUsageRows(rows []usageRow, target string, withNamespace bool, total i
 		header = append([]string{"NAMESPACE"}, header...)
 	}
 	table := [][]string{header}
+	suffix := ""
+	if target == targetNodes {
+		suffix = commonDomainSuffix(usageNames(rows))
+	}
 	for _, r := range rows {
 		cells := []string{
-			r.Name,
+			strings.TrimSuffix(r.Name, suffix),
 			fmt.Sprintf("%dm", r.Usage.CPUMilli),
 		}
 		if target == targetNodes {
@@ -264,14 +291,36 @@ func renderUsageRows(rows []usageRow, target string, withNamespace bool, total i
 		table = append(table, cells)
 	}
 	text := tsvRows(table)
+	if suffix != "" {
+		text += fmt.Sprintf("\nNAME: suffix %q stripped", suffix)
+	}
 	if len(rows) < total {
-		other := sortByMemory
-		if sortBy == sortByMemory {
-			other = sortByCPU
-		}
-		text += fmt.Sprintf("\n[showing %d of %d by %s; raise limit or try sort_by=%s]", len(rows), total, sortBy, other)
+		text += fmt.Sprintf("\n[showing %d of %d by %s; raise limit or try sort_by=%s]", len(rows), total, sortBy, alternateSort(target, sortBy))
 	}
 	return text
+}
+
+// usageNames returns the Name of each row.
+func usageNames(rows []usageRow) []string {
+	names := make([]string, len(rows))
+	for i, r := range rows {
+		names[i] = r.Name
+	}
+	return names
+}
+
+// alternateSort is the sort order the limit footer suggests instead of sortBy.
+func alternateSort(target, sortBy string) string {
+	if target == targetNodes {
+		if sortBy == sortByPressure {
+			return sortByCPU
+		}
+		return sortByPressure
+	}
+	if sortBy == sortByMemory {
+		return sortByCPU
+	}
+	return sortByMemory
 }
 
 // listTyped lists the objects of kind through the cluster and converts each
@@ -388,7 +437,7 @@ func podReady(pod *corev1.Pod) bool {
 
 // renderNodePods renders up to limit pods (limit -1 lists all), largest memory
 // request first, ties by namespace and name, one per line
-// "<ns>/<name>  cpu <req>  mem <req>  restarts <n>  <phase>[ not ready]",
+// "<ns>/<name>  req cpu <n>m  req mem <n>Mi  restarts <n>  <phase>[ not ready]",
 // followed by a hint naming the node when pods were cut. A node without pods
 // renders "Pods on node: none".
 func renderNodePods(node string, pods []corev1.Pod, limit int) []string {
@@ -418,7 +467,7 @@ func renderNodePods(node string, pods []corev1.Pod, limit int) []string {
 		if !podReady(e.pod) {
 			state += " not ready"
 		}
-		lines = append(lines, fmt.Sprintf("  %s/%s  cpu %dm  mem %dMi  restarts %d  %s",
+		lines = append(lines, fmt.Sprintf("  %s/%s  req cpu %dm  req mem %dMi  restarts %d  %s",
 			e.pod.Namespace, e.pod.Name, e.req.CPUMilli, e.req.MemoryBytes/bytesPerMiB, podRestarts(e.pod), state))
 	}
 	if cut := len(entries) - len(shown); cut > 0 {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -105,7 +106,10 @@ func (s *serviceCheckTestSuite) TestCheckService() {
 		{"no selector without slices", noSelector, nil, nil, serviceOK,
 			[]serviceFinding{{severityInfo, "no selector: endpoints are managed manually (0 EndpointSlices, 0 ready, 0 not ready, 0 terminating endpoints)"}}},
 		{"selector matches no pods", webService(named), nil, nil, serviceBroken,
-			[]serviceFinding{{severityProblem, `selector app=web matches no pods in namespace "default"`}}},
+			[]serviceFinding{
+				{severityProblem, `selector app=web matches no pods in namespace "default"`},
+				{severityInfo, `no pod in namespace "default" has label app=web`},
+			}},
 		{"pods exist, none ready", webService(named), []discoveryv1.EndpointSlice{slice(0, 2, 0)},
 			[]corev1.Pod{crashing(webPod("web-1", false)), crashing(webPod("web-2", false))}, serviceBroken,
 			[]serviceFinding{{severityProblem, "2 pods match selector app=web but none is ready (web-1: CrashLoopBackOff; web-2: CrashLoopBackOff)"}}},
@@ -447,4 +451,109 @@ func (s *serviceCheckTestSuite) TestHandlerRejectsUnreadableService() {
 	res := callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "web"})
 	s.True(res.IsError)
 	s.Contains(resultText(res), `reading Service "web"`)
+}
+
+// labeledPods returns one pod per name carrying labels.
+func labeledPods(labels map[string]string, names ...string) []corev1.Pod {
+	var pods []corev1.Pod
+	for _, n := range names {
+		pods = append(pods, corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: n, Namespace: "x", Labels: labels}})
+	}
+	return pods
+}
+
+var fixSelector = map[string]string{"app": "adastra", "fixtest": "on"}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesNearMiss() {
+	pods := labeledPods(map[string]string{"app": "adastra"}, "p3", "p1", "p2")
+	s.Equal([]serviceFinding{
+		{severityInfo, "near miss: 3 pods match all selector labels except fixtest=on (app=adastra): p1, p2, p3"},
+		{severityInfo, `no pod in namespace "x" has label fixtest=on`},
+	}, selectorMisses(fixSelector, "x", pods))
+
+	s.Contains(selectorMisses(fixSelector, "x", labeledPods(map[string]string{"app": "adastra"}, "a", "b", "c", "d", "e"))[0].Message, ": a, b, c, +2 more")
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesOnePerMissingLabelMostPodsFirst() {
+	sel := map[string]string{"a": "1", "b": "2", "c": "3", "d": "4"}
+	var pods []corev1.Pod
+	pods = append(pods, labeledPods(map[string]string{"b": "2", "c": "3", "d": "4"}, "miss-a")...)
+	pods = append(pods, labeledPods(map[string]string{"a": "1", "c": "3", "d": "4"}, "miss-b1", "miss-b2")...)
+	pods = append(pods, labeledPods(map[string]string{"a": "1", "b": "2", "d": "4"}, "miss-c")...)
+	pods = append(pods, labeledPods(map[string]string{"a": "1", "b": "2", "c": "3"}, "miss-d1", "miss-d2", "miss-d3")...)
+	got := selectorMisses(sel, "x", pods)
+	s.Require().Len(got, 3)
+	s.Contains(got[0].Message, "3 pods match all selector labels except d=4 (a=1,b=2,c=3): miss-d1, miss-d2, miss-d3")
+	s.Contains(got[1].Message, "2 pods match all selector labels except b=2")
+	s.Contains(got[2].Message, "1 pod matches all selector labels except a=1")
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesLabelCarriedByNoPod() {
+	pods := labeledPods(map[string]string{"app": "adastr", "fixtest": "on"}, "p1")
+	s.Equal([]serviceFinding{
+		{severityInfo, "near miss: 1 pod matches all selector labels except app=adastra (fixtest=on): p1"},
+		{severityInfo, `no pod in namespace "x" has label app=adastra`},
+	}, selectorMisses(fixSelector, "x", pods))
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesSingleLabelHasNoNearMiss() {
+	one := map[string]string{"app": "web"}
+	s.Equal([]serviceFinding{{severityInfo, `no pod in namespace "x" has label app=web`}},
+		selectorMisses(one, "x", labeledPods(map[string]string{"app": "other"}, "p1")))
+	s.Empty(selectorMisses(one, "x", labeledPods(map[string]string{"app": "web"}, "p1")))
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesTwoMissingIsNotNearMiss() {
+	got := selectorMisses(fixSelector, "x", labeledPods(map[string]string{"other": "1"}, "p1"))
+	s.Equal([]serviceFinding{
+		{severityInfo, `no pod in namespace "x" has label app=adastra`},
+		{severityInfo, `no pod in namespace "x" has label fixtest=on`},
+	}, got)
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesDifferentValueCountsAsMissing() {
+	got := selectorMisses(fixSelector, "x", labeledPods(map[string]string{"app": "adastra", "fixtest": "off"}, "p1"))
+	s.Equal("near miss: 1 pod matches all selector labels except fixtest=on (app=adastra): p1", got[0].Message)
+}
+
+func (s *serviceCheckTestSuite) TestSelectorMissesEmptyNamespaceAndSelector() {
+	s.Len(selectorMisses(fixSelector, "x", nil), 2)
+	s.Nil(selectorMisses(nil, "x", nil))
+}
+
+func (s *serviceCheckTestSuite) TestNearMissReadFailureWarnsAndStaysBroken() {
+	got := analyzeService(webService(intstr.FromString("http")), nil, nil, serviceReads{namespacePodsErr: errors.New("forbidden\n by policy")})
+	s.Equal(serviceBroken, got.Verdict)
+	s.Equal([]serviceFinding{
+		{severityProblem, `selector app=web matches no pods in namespace "default"`},
+		{severityWarning, "could not read pods to look for near misses: forbidden by policy"},
+	}, got.Findings)
+}
+
+func (s *serviceCheckTestSuite) TestHandlerNearMissReadsNamespacePodsOnlyOnNoMatch() {
+	svc := serviceDoc("web", map[string]any{"selector": map[string]any{"app": "web", "fixtest": "on"}})
+	cs, api := serveTools(s.T(), Options{}, s.routes(svc, map[string]stubResponse{
+		slicesPath:  listBody(s.T(), "EndpointSliceList"),
+		svcPodsPath: listBody(s.T(), "PodList"),
+	}))
+	res := callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "web"})
+	text := checkText(res)
+	s.False(res.IsError, text)
+	s.True(strings.HasPrefix(text, "BROKEN:"), text)
+	s.Contains(text, `[info] no pod in namespace "default" has label fixtest=on`)
+	reqs := api.requestsTo(svcPodsPath)
+	s.Require().Len(reqs, 2)
+	first, err := url.ParseQuery(reqs[0].Query)
+	s.Require().NoError(err)
+	second, err := url.ParseQuery(reqs[1].Query)
+	s.Require().NoError(err)
+	s.NotEmpty(first.Get("labelSelector"))
+	s.False(second.Has("labelSelector"), reqs[1].Query)
+
+	cs, api = serveTools(s.T(), Options{}, s.routes(serviceDoc("web", nil), map[string]stubResponse{
+		slicesPath:  listBody(s.T(), "EndpointSliceList", sliceDoc(1)),
+		svcPodsPath: listBody(s.T(), "PodList", podDoc("web-1")),
+	}))
+	s.False(callTool(s.T(), cs, ToolServiceCheck, map[string]any{"service": "web"}).IsError)
+	s.Len(api.requestsTo(svcPodsPath), 1)
 }

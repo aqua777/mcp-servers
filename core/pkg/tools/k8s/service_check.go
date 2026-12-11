@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -102,7 +103,15 @@ type serviceCheck struct {
 type serviceReads struct {
 	slicesErr error
 	podsErr   error
+	// namespacePods are all pods in the Service's namespace; read only when
+	// the selector matched no pods. nil otherwise.
+	namespacePods []corev1.Pod
+	// namespacePodsErr is the error of that read, or nil.
+	namespacePodsErr error
 }
+
+// maxNearMissFindings caps the near-miss findings of a no-match selector.
+const maxNearMissFindings = 3
 
 // validateServiceCheckArgs requires a valid service name and a valid optional
 // namespace; errors have reason InvalidArgument.
@@ -366,6 +375,13 @@ func addFindings(c *serviceCheck, svc *corev1.Service, pods []corev1.Pod, reads 
 	}
 	c.Pods = readinessOf(pods)
 	c.Findings = append(c.Findings, podFindings(svc, pods, c.Pods)...)
+	if len(pods) == 0 {
+		if reads.namespacePodsErr != nil {
+			add(severityWarning, "could not read pods to look for near misses: %s", readReason(reads.namespacePodsErr))
+		} else {
+			c.Findings = append(c.Findings, selectorMisses(svc.Spec.Selector, svc.Namespace, reads.namespacePods)...)
+		}
+	}
 	readyPods := slices.ContainsFunc(c.Pods, func(p podReadiness) bool { return p.Ready })
 	if readyPods && reads.slicesErr == nil && c.Slices.Ready == 0 {
 		add(severityWarning, "ready pods exist but the EndpointSlices list no ready endpoints (%s); the endpoint controller may be lagging", sliceCounts(c.Slices))
@@ -379,6 +395,75 @@ func addFindings(c *serviceCheck, svc *corev1.Service, pods []corev1.Pod, reads 
 	if readyCount > 0 && reads.slicesErr == nil && c.Slices.Ready > 0 && readyCount > c.Slices.Ready {
 		add(severityWarning, "%d pods are ready but the EndpointSlices list only %d ready endpoints (%s); the endpoint controller may be lagging", readyCount, c.Slices.Ready, sliceCounts(c.Slices))
 	}
+}
+
+// missingSelectorLabels returns the sorted keys of selector that pod does not
+// carry with the required value.
+func missingSelectorLabels(selector map[string]string, pod *corev1.Pod) []string {
+	var missing []string
+	for _, k := range slices.Sorted(maps.Keys(selector)) {
+		if !carriesLabel(pod, k, selector[k]) {
+			missing = append(missing, k)
+		}
+	}
+	return missing
+}
+
+// nearMissFinding renders the finding for pods that match every selector label
+// except key.
+func nearMissFinding(selector map[string]string, key string, names []string) serviceFinding {
+	matched := maps.Clone(selector)
+	delete(matched, key)
+	slices.Sort(names)
+	shown, more := names, ""
+	if len(names) > maxReasonPods {
+		shown, more = names[:maxReasonPods], fmt.Sprintf(", +%d more", len(names)-maxReasonPods)
+	}
+	noun := "pods match"
+	if len(names) == 1 {
+		noun = "pod matches"
+	}
+	return serviceFinding{severityInfo, fmt.Sprintf("near miss: %d %s all selector labels except %s=%s (%s): %s%s",
+		len(names), noun, key, selector[key], labels.FormatLabels(matched), strings.Join(shown, ", "), more)}
+}
+
+// selectorMisses explains why selector matches none of pods: pods that miss
+// exactly one selector label (one finding per missing label, most pods first,
+// at most maxNearMissFindings) and selector labels no pod carries. All
+// findings are info; it makes no API calls.
+func selectorMisses(selector map[string]string, namespace string, pods []corev1.Pod) []serviceFinding {
+	byMissing := map[string][]string{}
+	carried := map[string]bool{}
+	for i := range pods {
+		for k, v := range selector {
+			carried[k] = carried[k] || carriesLabel(&pods[i], k, v)
+		}
+		if missing := missingSelectorLabels(selector, &pods[i]); len(missing) == 1 && len(selector) > 1 {
+			byMissing[missing[0]] = append(byMissing[missing[0]], pods[i].Name)
+		}
+	}
+	keys := slices.SortedFunc(maps.Keys(byMissing), func(a, b string) int {
+		if d := len(byMissing[b]) - len(byMissing[a]); d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	var out []serviceFinding
+	for _, k := range keys[:min(len(keys), maxNearMissFindings)] {
+		out = append(out, nearMissFinding(selector, k, byMissing[k]))
+	}
+	for _, k := range slices.Sorted(maps.Keys(selector)) {
+		if !carried[k] {
+			out = append(out, serviceFinding{severityInfo, fmt.Sprintf("no pod in namespace %q has label %s=%s", namespace, k, selector[k])})
+		}
+	}
+	return out
+}
+
+// carriesLabel reports whether pod has label key with value.
+func carriesLabel(pod *corev1.Pod, key, value string) bool {
+	v, ok := pod.Labels[key]
+	return ok && v == value
 }
 
 // readReason flattens an error to one line.
@@ -495,6 +580,9 @@ func (ks *k8sServer) handleServiceCheck(ctx context.Context, req *mcp.CallToolRe
 		if len(svc.Spec.Selector) > 0 {
 			pods, reads.podsErr = listTyped[corev1.Pod](ctx, ks.cluster, "pods",
 				GetRequest{Namespace: ns, LabelSelector: labels.FormatLabels(svc.Spec.Selector)})
+			if reads.podsErr == nil && len(pods) == 0 {
+				reads.namespacePods, reads.namespacePodsErr = listTyped[corev1.Pod](ctx, ks.cluster, "pods", GetRequest{Namespace: ns})
+			}
 		}
 	}
 	check := analyzeService(&svc, items, pods, reads)

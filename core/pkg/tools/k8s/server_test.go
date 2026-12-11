@@ -86,15 +86,31 @@ func (s *serverTestSuite) TestToolsAndAnnotations() {
 	s.Contains(string(svcCheck), `"required":["service"]`)
 	top, err := json.Marshal(byName[ToolTop].InputSchema)
 	s.Require().NoError(err)
-	for _, want := range []string{`"sort_by"`, `"cpu","memory","name"`, `"limit"`, `"minimum":-1`, `"containers"`} {
+	for _, want := range []string{`"sort_by"`, `"cpu","memory","pressure","name"`, `"limit"`, `"minimum":-1`, `"containers"`} {
 		s.Contains(string(top), want)
 	}
 	s.Contains(byName[ToolTop].Description, "25")
 	describe, err := json.Marshal(byName[ToolDescribe].InputSchema)
 	s.Require().NoError(err)
-	for _, want := range []string{`"node_pods"`, `"minimum":-1`, "default 15", "-1 lists all"} {
+	for _, want := range []string{`"node_pods":{"description"`, `"minimum":-1`, `"type":"integer"`, "default 15", "-1 lists all"} {
 		s.Contains(string(describe), want)
 	}
+	var describeSchema, topSchema struct {
+		Properties map[string]struct {
+			Type    string   `json:"type"`
+			Minimum *float64 `json:"minimum"`
+			Enum    []string `json:"enum"`
+		} `json:"properties"`
+	}
+	s.Require().NoError(json.Unmarshal(describe, &describeSchema))
+	nodePods := describeSchema.Properties["node_pods"]
+	s.Equal("integer", nodePods.Type)
+	s.Require().NotNil(nodePods.Minimum)
+	s.Equal(float64(-1), *nodePods.Minimum)
+	s.Require().NoError(json.Unmarshal(top, &topSchema))
+	s.Contains(topSchema.Properties["sort_by"].Enum, "pressure")
+	s.Contains(byName[ToolDescribe].Description, "node_pods")
+	s.Contains(string(top), "nodes only")
 	logs := byName[ToolGetLogs]
 	s.Contains(logs.Description, "max_line_bytes")
 	schema, err := json.Marshal(logs.InputSchema)

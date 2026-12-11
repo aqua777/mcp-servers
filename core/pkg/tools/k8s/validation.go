@@ -191,7 +191,7 @@ func validateOptionalName(field, value string) error {
 
 // validateGetArgs applies the per-call argument rules of k8s_get_resources.
 // Errors: first violated rule, naming the argument.
-func validateGetArgs(kind string, req GetRequest, output string) (err error) {
+func validateGetArgs(kind string, req GetRequest, output string, problemsOnly bool) (err error) {
 	defer func() { err = invalidArgument(err) }()
 	if err := requireArg("kind", kind); err != nil {
 		return err
@@ -208,11 +208,47 @@ func validateGetArgs(kind string, req GetRequest, output string) (err error) {
 	if err := validateSelector(selectorField, req.FieldSelector); err != nil {
 		return err
 	}
-	if req.Limit < 0 {
+	if min := minGetLimit(problemsOnly); req.Limit < min {
+		if problemsOnly {
+			return fmt.Errorf("argument %q must be %d or greater, got %d", "limit", min, req.Limit)
+		}
 		return fmt.Errorf("argument %q must not be negative, got %d", "limit", req.Limit)
 	}
 	if output != "" && output != outputSummary && output != outputWide && output != outputFull {
 		return fmt.Errorf("invalid output %q: must be %q, %q or %q", output, outputSummary, outputWide, outputFull)
+	}
+	if problemsOnly {
+		return validateProblemsOnly(req, output)
+	}
+	return nil
+}
+
+// minGetLimit is the smallest limit k8s_get_resources accepts: -1 (all rows)
+// with problems_only, else 0.
+func minGetLimit(problemsOnly bool) int64 {
+	if problemsOnly {
+		return -1
+	}
+	return 0
+}
+
+// validateProblemsOnly rejects the arguments that problems_only cannot honour.
+func validateProblemsOnly(req GetRequest, output string) error {
+	switch {
+	case req.Name != "":
+		return errors.New("argument \"problems_only\" cannot be combined with \"name\"")
+	case req.Continue != "":
+		return errors.New("argument \"problems_only\" cannot be combined with \"continue\"")
+	case output == outputFull:
+		return errors.New("argument \"problems_only\" cannot be combined with \"output\"=\"full\"")
+	}
+	return nil
+}
+
+// requirePodsKind rejects a problems_only request whose kind is not core pods.
+func requirePodsKind(r APIResource) error {
+	if r.Group != "" || r.Name != "pods" {
+		return invalidArgument(fmt.Errorf("argument \"problems_only\" requires kind pods, got %s", r.Name))
 	}
 	return nil
 }
@@ -359,8 +395,12 @@ func validateTopArgs(a topArgs) (err error) {
 	}
 	switch a.SortBy {
 	case "", sortByCPU, sortByMemory, sortByName:
+	case sortByPressure:
+		if a.Target != targetNodes {
+			return fmt.Errorf("sort_by %q applies to target %q only", sortByPressure, targetNodes)
+		}
 	default:
-		return fmt.Errorf("invalid sort_by %q: must be %q, %q or %q", a.SortBy, sortByCPU, sortByMemory, sortByName)
+		return fmt.Errorf("invalid sort_by %q: must be %q, %q, %q or %q", a.SortBy, sortByCPU, sortByMemory, sortByPressure, sortByName)
 	}
 	if a.Limit < noTopLimit {
 		return fmt.Errorf("argument %q must be %d or greater, got %d", "limit", noTopLimit, a.Limit)

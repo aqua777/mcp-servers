@@ -155,7 +155,7 @@ func (ks *k8sServer) nodeSections(ctx context.Context, node *corev1.Node, limit 
 func describeTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        ToolDescribe,
-		Description: "Describes one object: a curated summary (Pods and Nodes) or cleaned YAML (other kinds), its events oldest to newest, and the objects it owns one level down. Use output=full for the complete object. Secrets are never read.",
+		Description: "Describes one object: a curated summary (Pods and Nodes) or cleaned YAML (other kinds), its events oldest to newest, and the objects it owns one level down. For Nodes it also lists the pods on the node (node_pods sets how many). Use output=full for the complete object. Secrets are never read.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		InputSchema: map[string]any{
 			"type": "object",

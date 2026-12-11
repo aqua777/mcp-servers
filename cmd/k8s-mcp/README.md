@@ -42,13 +42,13 @@ The four HTTP flags are ignored with a warning on stderr when `--transport stdio
 | `k8s_list_contexts` | Lists kubeconfig contexts, marking the active and allowed ones |
 | `k8s_use_context` | Switches the active context (in memory only; the one stateful tool) |
 | `k8s_api_resources` | Discovers resource kinds, short names and scope as grouped lines (`apps/v1 namespaced: deployments (deploy), ...`); `name_contains` filter; incomplete discovery is reported once; the default hides kinds without get/list and collapses large groups (use `api_group` / `name_contains` to expand) |
-| `k8s_get_resources` | Lists or gets any resource kind (`output`: `summary` or `full`) |
-| `k8s_describe` | Object plus its events and owned children one level down; for a Node, also an Allocated section (requests and limits against allocatable, pod count) and a Pods on node section (`node_pods`, default 15, `-1` = all) |
+| `k8s_get_resources` | Lists or gets any resource kind (`output`: `summary` or `full`); `problems_only=true` (pods only) lists just unhealthy pods (not ready, failed, or restarted within the last hour) with the reason, most restarts first; `limit` caps rows (default 50, `-1` = all); not combinable with `name`, `continue` or `output=full` |
+| `k8s_describe` | Object plus its events and owned children one level down; for a Node, also an Allocated section (requests and limits against allocatable, pod count) and a Pods on node section (`node_pods`, default 15, `-1` = all; lines show `req cpu` / `req mem`, the pod requests, not usage) |
 | `k8s_get_logs` | Container logs for a `pod`, a `workload` (`deployment/web`, unhealthy pods first, `max_pods`) or a `label_selector`; `all_containers`, `previous`, `tail_lines`, `since`, `timestamps`, `max_line_bytes` (default 400), server-side `grep` (`ignore_case`, `invert`); no `follow` |
 | `k8s_get_events` | Events, optionally for one object or warnings only; newest `limit` (default 100); grouped by message with counts and first/last seen unless an object is given or `group_by=none` |
-| `k8s_top` | Pod or node CPU/memory usage from the metrics API, sorted (`sort_by` cpu\|memory\|name), `limit` (default 25, `-1` = all), one row per pod (`containers=true` for per container), with percentages of requests, limits and node allocatable |
+| `k8s_top` | Pod or node CPU/memory usage from the metrics API, sorted (`sort_by` cpu\|memory\|name, plus `pressure` for nodes: highest of CPU% and MEM% of allocatable), `limit` (default 25, `-1` = all), one row per pod (`containers=true` for per container), with percentages of requests, limits and node allocatable; node tables state a shared domain suffix once in a `NAME: suffix "..." stripped` line |
 | `k8s_rollout_status` | Rollout verdict for a Deployment, StatefulSet or DaemonSet |
-| `k8s_service_check` | Why a Service does or does not reach pods: EndpointSlices, matching pods and readiness reasons, port checks, verdict OK / DEGRADED / BROKEN with findings |
+| `k8s_service_check` | Why a Service does or does not reach pods: EndpointSlices, matching pods and readiness reasons, port checks, verdict OK / DEGRADED / BROKEN with findings; when the selector matches no pods, info findings name near misses (pods matching all but one selector label) and labels no pod carries |
 
 Every tool except `k8s_use_context` is annotated `readOnlyHint: true`. Every response carries the active context and cluster.
 

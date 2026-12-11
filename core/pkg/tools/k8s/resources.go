@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -303,6 +304,7 @@ type getResourcesArgs struct {
 	Continue      string `json:"continue"`
 	Output        string `json:"output"`
 	Format        string `json:"format"`
+	ProblemsOnly  bool   `json:"problems_only"`
 }
 
 // request builds the GetRequest (without Resource) from the arguments.
@@ -321,7 +323,7 @@ func (ks *k8sServer) handleGetResources(ctx context.Context, req *mcp.CallToolRe
 		return ks.fmt.fail(cur, err), nil
 	}
 	greq := args.request()
-	if err := validateGetArgs(args.Kind, greq, args.Output); err != nil {
+	if err := validateGetArgs(args.Kind, greq, args.Output, args.ProblemsOnly); err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
 	format, err := ks.fmt.resolveFormat(args.Format)
@@ -336,7 +338,16 @@ func (ks *k8sServer) handleGetResources(ctx context.Context, req *mcp.CallToolRe
 	if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
-	text, data, err := ks.fetch(ctx, greq, args.Output)
+	var text string
+	var data any
+	if args.ProblemsOnly {
+		if err := requirePodsKind(greq.Resource); err != nil {
+			return ks.fmt.fail(cur, err), nil
+		}
+		text, data, err = ks.fetchProblems(ctx, args.Kind, greq, int(args.Limit), time.Now())
+	} else {
+		text, data, err = ks.fetch(ctx, greq, args.Output)
+	}
 	if err != nil {
 		return ks.fmt.fail(cur, err), nil
 	}
