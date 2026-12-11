@@ -1,0 +1,180 @@
+package k8s
+
+import (
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+)
+
+// RedactedValue replaces every Secret data/stringData value.
+const RedactedValue = "<redacted>"
+
+// lastAppliedAnnotation embeds a full copy of the applied object, including
+// Secret payloads.
+const lastAppliedAnnotation = "kubectl.kubernetes.io/last-applied-configuration"
+
+// FormatObject renders one object as YAML for the given verbosity. It always
+// applies Secret redaction first; there is no way to obtain an unredacted
+// rendering through this package. See ShapeObject for the shaping rules.
+//
+// Returns:
+//
+//	YAML text via sigs.k8s.io/yaml, keys sorted, trailing newline
+//
+// Raises:
+//
+//	error: obj is nil
+//	error: obj lacks kind or apiVersion
+//	error: YAML marshaling failed
+func FormatObject(obj *unstructured.Unstructured, v Verbosity) (string, error) {
+	shaped, err := ShapeObject(obj, v)
+	if err != nil {
+		return "", err
+	}
+	return FormatValue(shaped)
+}
+
+// FormatValue marshals an arbitrary JSON-compatible value (maps, slices,
+// scalars) to YAML. It performs no redaction and is only used for values
+// built by this package from non-Secret data.
+//
+// Raises:
+//
+//	error: value is not JSON-marshalable
+func FormatValue(value any) (string, error) {
+	out, err := yaml.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("marshaling YAML: %w", err)
+	}
+	return string(out), nil
+}
+
+// ShapeObject is the shared redact-then-shape step used by FormatObject and
+// by describe. It returns a new map; the input is not mutated.
+//
+// Redaction (all verbosities, before shaping): for apiVersion v1, kind Secret,
+// every value under top-level data and stringData maps becomes RedactedValue
+// (keys preserved); a non-map data/stringData is replaced wholesale; the
+// last-applied-configuration annotation is replaced by RedactedValue.
+//
+// Shaping:
+//
+//	minimal:  keep only apiVersion, kind, metadata.name, metadata.namespace
+//	standard: delete metadata.managedFields and the last-applied annotation
+//	full:     keep everything
+//
+// Raises:
+//
+//	error: obj is nil or lacks kind/apiVersion
+func ShapeObject(obj *unstructured.Unstructured, v Verbosity) (map[string]any, error) {
+	if obj == nil {
+		return nil, fmt.Errorf("object is nil")
+	}
+	if obj.GetKind() == "" || obj.GetAPIVersion() == "" {
+		return nil, fmt.Errorf("object lacks kind or apiVersion")
+	}
+	cp := obj.DeepCopy().Object
+	redactObject(cp)
+	switch v {
+	case VerbosityMinimal:
+		return minimalObject(cp), nil
+	case VerbosityStandard:
+		trimNoise(cp)
+	}
+	return cp, nil
+}
+
+// redactObject redacts a core v1 Secret, and recursively the items of a core
+// v1 SecretList (every item is a Secret) or List (items redacted by their own
+// kind).
+func redactObject(obj map[string]any) {
+	if obj["apiVersion"] != "v1" {
+		return
+	}
+	switch obj["kind"] {
+	case "Secret":
+		redactSecret(obj)
+	case "SecretList", "List":
+		items, _ := obj["items"].([]any)
+		for _, it := range items {
+			m, ok := it.(map[string]any)
+			if !ok {
+				continue
+			}
+			if obj["kind"] == "SecretList" {
+				redactSecret(m)
+			} else {
+				redactObject(m)
+			}
+		}
+	}
+}
+
+// redactSecret replaces the Secret payload and the last-applied annotation,
+// which embeds a copy of the payload.
+func redactSecret(obj map[string]any) {
+	for _, field := range []string{"data", "stringData"} {
+		cur, ok := obj[field]
+		if !ok {
+			continue
+		}
+		m, isMap := cur.(map[string]any)
+		if !isMap {
+			obj[field] = RedactedValue
+			continue
+		}
+		for k := range m {
+			m[k] = RedactedValue
+		}
+	}
+	if ann := annotations(obj); ann != nil {
+		if _, ok := ann[lastAppliedAnnotation]; ok {
+			ann[lastAppliedAnnotation] = RedactedValue
+		}
+	}
+}
+
+// minimalObject keeps only apiVersion, kind, metadata.name and
+// metadata.namespace; namespace is omitted when empty.
+func minimalObject(obj map[string]any) map[string]any {
+	meta := map[string]any{}
+	if m, ok := obj["metadata"].(map[string]any); ok {
+		for _, k := range []string{"name", "namespace"} {
+			if val, ok := m[k]; ok && val != "" {
+				meta[k] = val
+			}
+		}
+	}
+	return map[string]any{
+		"apiVersion": obj["apiVersion"],
+		"kind":       obj["kind"],
+		"metadata":   meta,
+	}
+}
+
+// trimNoise removes metadata.managedFields and the last-applied annotation,
+// dropping the annotations map when that leaves it empty.
+func trimNoise(obj map[string]any) {
+	meta, ok := obj["metadata"].(map[string]any)
+	if !ok {
+		return
+	}
+	delete(meta, "managedFields")
+	if ann := annotations(obj); ann != nil {
+		delete(ann, lastAppliedAnnotation)
+		if len(ann) == 0 {
+			delete(meta, "annotations")
+		}
+	}
+}
+
+// annotations returns obj's metadata.annotations map, or nil when absent.
+func annotations(obj map[string]any) map[string]any {
+	meta, ok := obj["metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	ann, _ := meta["annotations"].(map[string]any)
+	return ann
+}

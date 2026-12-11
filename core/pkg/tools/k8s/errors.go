@@ -1,0 +1,19 @@
+package k8s
+
+import "errors"
+
+// Sentinel errors. Handlers wrap them with fmt.Errorf("...: %w") so callers
+// can use errors.Is. Kubernetes API errors (NotFound, Forbidden, ...) are
+// wrapped unchanged and remain detectable with apierrors.Is*.
+var (
+	ErrKubeconfig         = errors.New("kubeconfig unusable")
+	ErrContextNotFound    = errors.New("context not found")
+	ErrInvalidVerbosity   = errors.New("invalid verbosity")
+	ErrUnknownResource    = errors.New("unknown resource")
+	ErrAmbiguousResource  = errors.New("ambiguous resource")
+	ErrScope              = errors.New("invalid namespace scope")
+	ErrInvalidArgument    = errors.New("invalid argument")
+	ErrTableUnsupported   = errors.New("server did not return a Table")
+	ErrMetricsUnavailable = errors.New("metrics.k8s.io is unavailable")
+	ErrFieldNotFound      = errors.New("field not found")
+)
