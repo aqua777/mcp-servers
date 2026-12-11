@@ -178,3 +178,112 @@ func annotations(obj map[string]any) map[string]any {
 	ann, _ := meta["annotations"].(map[string]any)
 	return ann
 }
+
+// ShapeForDescribe is ShapeObject plus the describe-specific trimming at
+// standard. It is the only path describe uses to obtain its object, so
+// redaction cannot be skipped: ShapeObject always runs first (Secret
+// redaction, then managedFields and last-applied removal) and trimForSummary
+// only sees the redacted copy.
+//
+//	minimal, full: identical to ShapeObject(obj, v)
+//	standard:      trimForSummary(ShapeObject(obj, v), isPod(obj))
+//
+// The input object is never mutated.
+//
+// Raises:
+//
+//	error: obj is nil or lacks kind/apiVersion (as ShapeObject)
+func ShapeForDescribe(obj *unstructured.Unstructured, v Verbosity) (map[string]any, error) {
+	shaped, err := ShapeObject(obj, v)
+	if err != nil {
+		return nil, err
+	}
+	if v != VerbosityStandard {
+		return shaped, nil
+	}
+	return trimForSummary(shaped, isPod(obj)), nil
+}
+
+// trimForSummary returns a trimmed copy of an already redacted and shaped
+// object map. It is kind-agnostic, with one stated exception: when
+// omitPodStatuses is true it deletes status.containerStatuses and
+// status.initContainerStatuses, which describe renders in its own
+// containerStatuses block. status.ephemeralContainerStatuses is kept because
+// that block does not render it.
+//
+// Steps, in order:
+//  1. every map-valued key named "annotations" is removed at every depth,
+//     including inside lists; a non-map value under that key is kept
+//  2. when omitPodStatuses, the two status keys above are removed
+//  3. the depth cap (see capDepth, MaxDescribeDepth)
+//
+// The function is idempotent for a fixed omitPodStatuses, does not mutate obj
+// and shares no mutable containers with it.
+func trimForSummary(obj map[string]any, omitPodStatuses bool) map[string]any {
+	out := dropAnnotations(obj).(map[string]any)
+	if omitPodStatuses {
+		if status, ok := out["status"].(map[string]any); ok {
+			delete(status, "containerStatuses")
+			delete(status, "initContainerStatuses")
+		}
+	}
+	return capDepth(out, 0).(map[string]any)
+}
+
+// dropAnnotations returns a deep copy of value without any map-valued
+// "annotations" key at any depth.
+func dropAnnotations(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, child := range v {
+			if _, isMap := child.(map[string]any); isMap && k == "annotations" {
+				continue
+			}
+			out[k] = dropAnnotations(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, child := range v {
+			out[i] = dropAnnotations(child)
+		}
+		return out
+	}
+	return value
+}
+
+// capDepth replaces non-empty maps and lists nested deeper than
+// MaxDescribeDepth by "<N fields>" / "<N items>". depth is the number of map
+// keys on the path from the root: a map's children are one level deeper, a
+// list's elements share the list's depth. Scalars and empty containers are
+// kept. Non-empty containers are copied; the input is not modified.
+func capDepth(value any, depth int) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			return v
+		}
+		if depth > MaxDescribeDepth {
+			return fmt.Sprintf("<%d fields>", len(v))
+		}
+		out := make(map[string]any, len(v))
+		for k, child := range v {
+			out[k] = capDepth(child, depth+1)
+		}
+		return out
+	case []any:
+		if len(v) == 0 {
+			return v
+		}
+		if depth > MaxDescribeDepth {
+			return fmt.Sprintf("<%d items>", len(v))
+		}
+		out := make([]any, len(v))
+		for i, child := range v {
+			out[i] = capDepth(child, depth)
+		}
+		return out
+	}
+	return value
+}

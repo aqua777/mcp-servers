@@ -95,7 +95,7 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}, s.handleGet)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolDescribe,
-		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML: the object with Secret values redacted, owner references, pod container statuses and related events",
+		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML. standard is a summary: a summary header from the server's printer columns, the object trimmed (no annotations, deep spec content shown as placeholders such as <7 items>), owner references, pod container statuses and events. full returns the complete object. minimal returns identity and owner references. Secret values are always redacted.",
 	}, s.handleDescribe)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolExplain,

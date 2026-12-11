@@ -2,8 +2,10 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +31,10 @@ type DescribeInput struct {
 // handleDescribe returns a structured YAML summary (not kubectl's text layout)
 // with these top-level keys:
 //
+//	summary:           standard only. Ordered list of single-key maps from the
+//	                   object's Table (see TableToSummary). Omitted when
+//	                   unavailable (warning block instead) or when the Table
+//	                   yields no columns besides Name
 //	object:            ShapeObject(obj, v)
 //	ownerReferences:   copy of metadata.ownerReferences; omitted when none
 //	containerStatuses: Pods only; init container statuses first. name, ready,
@@ -42,12 +48,17 @@ type DescribeInput struct {
 //
 // minimal emits object and ownerReferences only.
 //
+// At standard one extra Table request is made after the object GET. Its
+// failure never fails the call: an ErrSummaryUnavailable becomes a
+// "# warning: summary unavailable: ..." content block.
+//
 // Raises:
 //
 //	ErrInvalidVerbosity, ErrUnknownResource, ErrAmbiguousResource, ErrScope: as get
 //	ErrInvalidArgument: Name empty
 //	error: object GET failed (NotFound etc.), wrapped
 //	error: events list failed (wrapped); events are not silently dropped
+//	context.Canceled / context.DeadlineExceeded: ctx done during the Table fetch
 func (s *server) handleDescribe(ctx context.Context, _ *mcp.CallToolRequest, in DescribeInput) (*mcp.CallToolResult, any, error) {
 	v, err := ParseVerbosity(in.Verbosity)
 	if err != nil {
@@ -72,6 +83,16 @@ func (s *server) handleDescribe(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, nil, err
 	}
+	var warnings []string
+	if v == VerbosityStandard {
+		warning, err := addSummary(ctx, doc, s.cluster.Tables(), res, ns, in.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
 	if v != VerbosityMinimal {
 		events, err := s.describeEvents(ctx, obj, eventNamespace(res, ns), v)
 		if err != nil {
@@ -83,13 +104,75 @@ func (s *server) handleDescribe(ctx context.Context, _ *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, nil, err
 	}
-	return textResult(out), nil, nil
+	return textResult(out, warnings...), nil, nil
+}
+
+// addSummary stores the summary of the object in doc under "summary". An
+// unusable Table (ErrSummaryUnavailable) leaves doc unchanged and is returned
+// as a warning text; a Table without columns besides Name adds nothing and
+// warns of nothing. Only context errors are returned as err.
+func addSummary(ctx context.Context, doc map[string]any, tables TableClient, res Resource, namespace, name string) (warning string, err error) {
+	summary, err := describeSummary(ctx, tables, res, namespace, name)
+	switch {
+	case errors.Is(err, ErrSummaryUnavailable):
+		return err.Error(), nil
+	case err != nil:
+		return "", err
+	case len(summary) > 0:
+		doc["summary"] = summary
+	}
+	return "", nil
+}
+
+// describeSummary fetches the Table of one object with a metadata.name field
+// selector in the effective namespace and converts it with TableToSummary.
+// When the Table has a Name column, the row's Name cell must equal name, which
+// guards against API servers that ignore field selectors.
+//
+// Raises:
+//
+//	ctx.Err(), context.Canceled, context.DeadlineExceeded: returned unwrapped
+//	  when ctx is done or the table error is a context error
+//	ErrSummaryUnavailable: any other table error (wrapping the cause), any
+//	  TableToSummary error, or a Name cell that differs from name
+func describeSummary(ctx context.Context, tables TableClient, res Resource, namespace, name string) ([]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sel := fields.OneTermEqualSelector("metadata.name", name).String()
+	table, err := tables.List(ctx, res.GVR, namespace, metav1.ListOptions{FieldSelector: sel})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: fetching table: %w", ErrSummaryUnavailable, err)
+	}
+	summary, err := TableToSummary(table)
+	if err != nil {
+		return nil, err
+	}
+	if got, ok := rowName(table); ok && got != name {
+		return nil, fmt.Errorf("%w: table row is for %q, want %q", ErrSummaryUnavailable, got, name)
+	}
+	return summary, nil
+}
+
+// rowName returns the Name cell of the first row of a validated Table; ok is
+// false when the Table has no Name column.
+func rowName(table *metav1.Table) (name string, ok bool) {
+	for i, col := range table.ColumnDefinitions {
+		if strings.EqualFold(col.Name, "Name") {
+			return cellString(table.Rows[0].Cells[i]), true
+		}
+	}
+	return "", false
 }
 
 // describeObject builds the describe keys that derive from the object alone:
-// object, ownerReferences and containerStatuses.
+// object, ownerReferences and containerStatuses. object is built with
+// ShapeForDescribe; the other keys come from the untrimmed obj.
 func describeObject(obj *unstructured.Unstructured, v Verbosity) (map[string]any, error) {
-	shaped, err := ShapeObject(obj, v)
+	shaped, err := ShapeForDescribe(obj, v)
 	if err != nil {
 		return nil, err
 	}

@@ -20,7 +20,7 @@ func TestDemoPhase4(t *testing.T) { suite.Run(t, new(demoPhase4Suite)) }
 // ReplicaSet web-abc, container app restarted twice, two events), a Secret and
 // the Deployment OpenAPI document.
 func (s *demoPhase4Suite) TestDescribeExplainWalkthrough() {
-	cluster := newGetCluster(nil,
+	cluster := newGetCluster(tableClient("prod", podTable([3]string{"web-1", "prod", "10.0.0.1"})),
 		podFixture(),
 		unstructuredObject("v1", "Secret", "prod", "db", map[string]any{"data": map[string]any{"pw": secretPayload}}),
 	)

@@ -545,3 +545,95 @@ func newPod(namespace, name string, containers []string, inits ...string) *corev
 func newLogsCore(source logSource, pods ...runtime.Object) *logsCore {
 	return &logsCore{CoreV1Interface: kubefake.NewSimpleClientset(pods...).CoreV1(), source: source}
 }
+
+// deploymentTable builds the Deployment Table of kubectl get -o wide: Name to
+// Age at Priority 0, Containers, Images and Selector at Priority 1.
+func deploymentTable(name string) *metav1.Table {
+	return oneRowTable([]metav1.TableColumnDefinition{
+		{Name: "Name"}, {Name: "Ready"}, {Name: "Up-to-date"}, {Name: "Available"}, {Name: "Age"},
+		{Name: "Containers", Priority: 1}, {Name: "Images", Priority: 1}, {Name: "Selector", Priority: 1},
+	}, name, "3/3", int64(3), int64(3), "41d", "app,sidecar", "nginx:1.27,envoy:v1.30", "app=web")
+}
+
+// oneRowTable builds a Table with the columns and a single row. cells follow
+// the column order, so the first cell is normally the object name.
+func oneRowTable(columns []metav1.TableColumnDefinition, name string, cells ...any) *metav1.Table {
+	return &metav1.Table{
+		ColumnDefinitions: columns,
+		Rows:              []metav1.TableRow{rawRow(name, "", append([]any{name}, cells...)...)},
+	}
+}
+
+// tableClient returns a fakeTableClient serving table for the namespace.
+func tableClient(namespace string, table *metav1.Table) *fakeTableClient {
+	return &fakeTableClient{tables: map[string]*metav1.Table{namespace: table}}
+}
+
+// deployment7Fixture is Deployment stargate-dev in prod shaped like a real
+// 7-container workload: containers with args, probes and security contexts, 8
+// volumes, 30 pod-template annotations and a status with counts and the
+// Available and Progressing conditions.
+func deployment7Fixture() *unstructured.Unstructured {
+	containers := make([]any, 0, 7)
+	for i := 0; i < 7; i++ {
+		containers = append(containers, deploymentContainer(fmt.Sprintf("c%d", i)))
+	}
+	volumes := make([]any, 0, 8)
+	for i := 0; i < 8; i++ {
+		volumes = append(volumes, map[string]any{
+			"name":      fmt.Sprintf("vol%d", i),
+			"configMap": map[string]any{"name": fmt.Sprintf("cm%d", i)},
+		})
+	}
+	annotations := map[string]any{}
+	for i := 0; i < 30; i++ {
+		annotations[fmt.Sprintf("example.com/note-%02d", i)] = fmt.Sprintf("value-%02d", i)
+	}
+	dep := unstructuredObject("apps/v1", "Deployment", "prod", "stargate-dev", map[string]any{
+		"spec": map[string]any{
+			"replicas": int64(3),
+			"selector": map[string]any{"matchLabels": map[string]any{"app": "stargate"}},
+			"strategy": map[string]any{
+				"type":          "RollingUpdate",
+				"rollingUpdate": map[string]any{"maxSurge": "25%", "maxUnavailable": "25%"},
+			},
+			"template": map[string]any{
+				"metadata": map[string]any{
+					"labels":      map[string]any{"app": "stargate", "tier": "backend"},
+					"annotations": annotations,
+				},
+				"spec": map[string]any{"containers": containers, "volumes": volumes},
+			},
+		},
+		"status": map[string]any{
+			"replicas": int64(3), "readyReplicas": int64(3), "updatedReplicas": int64(3), "availableReplicas": int64(3),
+			"observedGeneration": int64(7),
+			"conditions": []any{
+				map[string]any{"type": "Available", "status": "True", "reason": "MinimumReplicasAvailable", "message": "Deployment has minimum availability."},
+				map[string]any{"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable", "message": "ReplicaSet \"stargate-dev-abc\" has successfully progressed."},
+			},
+		},
+	})
+	dep.SetUID("uid-stargate-dev")
+	dep.SetAnnotations(map[string]string{"deployment.kubernetes.io/revision": "7", "owner": "platform"})
+	return dep
+}
+
+// deploymentContainer is one container of deployment7Fixture.
+func deploymentContainer(name string) map[string]any {
+	probe := map[string]any{
+		"httpGet":       map[string]any{"path": "/healthz", "port": int64(8080), "scheme": "HTTP"},
+		"periodSeconds": int64(10), "timeoutSeconds": int64(1), "failureThreshold": int64(3),
+	}
+	return map[string]any{
+		"name":           name,
+		"image":          "registry.example.com/" + name + ":1.0",
+		"args":           []any{"--listen=:8080", "--log-level=info", "--config=/etc/" + name + ".yaml"},
+		"livenessProbe":  probe,
+		"readinessProbe": probe,
+		"securityContext": map[string]any{
+			"runAsNonRoot": true, "readOnlyRootFilesystem": true, "allowPrivilegeEscalation": false,
+			"capabilities": map[string]any{"drop": []any{"ALL"}},
+		},
+	}
+}

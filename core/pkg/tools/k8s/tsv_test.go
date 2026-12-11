@@ -142,3 +142,41 @@ func (s *tsvSuite) TestTableToTSVNoNameColumn() {
 	_, err := TableToTSV(tbl, VerbosityMinimal, false)
 	s.NoError(err)
 }
+
+func (s *tsvSuite) TestTableToSummaryKeepsOrderAndAllPriorities() {
+	table := &metav1.Table{
+		ColumnDefinitions: []metav1.TableColumnDefinition{{Name: "Name"}, {Name: "Status"}, {Name: "IP", Priority: 1}, {Name: "name"}, {Name: "Status"}},
+		Rows:              []metav1.TableRow{rawRow("web-1", "", "web-1", "Running", nil, "web-1", int64(3))},
+	}
+	got, err := TableToSummary(table)
+	s.Require().NoError(err)
+	s.Equal([]any{
+		map[string]any{"Status": "Running"},
+		map[string]any{"IP": ""},
+		map[string]any{"Status": "3"},
+	}, got)
+}
+
+func (s *tsvSuite) TestTableToSummaryNameOnlyIsEmptyNonNil() {
+	table := &metav1.Table{ColumnDefinitions: []metav1.TableColumnDefinition{{Name: "Name"}}, Rows: []metav1.TableRow{rawRow("a", "", "a")}}
+	got, err := TableToSummary(table)
+	s.Require().NoError(err)
+	s.NotNil(got)
+	s.Empty(got)
+}
+
+func (s *tsvSuite) TestTableToSummaryUnusableTables() {
+	cols := []metav1.TableColumnDefinition{{Name: "Name"}, {Name: "Age"}}
+	cases := map[string]*metav1.Table{
+		"nil":      nil,
+		"no rows":  {ColumnDefinitions: cols},
+		"two rows": {ColumnDefinitions: cols, Rows: []metav1.TableRow{rawRow("a", "", "a", "1d"), rawRow("b", "", "b", "1d")}},
+		"short":    {ColumnDefinitions: cols, Rows: []metav1.TableRow{rawRow("a", "", "a")}},
+	}
+	for name, table := range cases {
+		_, err := TableToSummary(table)
+		s.ErrorIs(err, ErrSummaryUnavailable, name)
+	}
+	_, err := TableToSummary(cases["two rows"])
+	s.Contains(err.Error(), "2 rows")
+}

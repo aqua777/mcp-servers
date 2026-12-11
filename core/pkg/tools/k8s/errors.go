@@ -16,4 +16,12 @@ var (
 	ErrTableUnsupported   = errors.New("server did not return a Table")
 	ErrMetricsUnavailable = errors.New("metrics.k8s.io is unavailable")
 	ErrFieldNotFound      = errors.New("field not found")
+
+	// ErrSummaryUnavailable marks every reason describe cannot build its
+	// summary header: the Table fetch failed (including ErrTableUnsupported and
+	// API errors), the Table has no rows, more than one row, a row for another
+	// object, or a row shorter than its column list. Handlers convert it into a
+	// warning block; it is never returned to the tool caller. Context
+	// cancellation and deadline errors are never wrapped with it.
+	ErrSummaryUnavailable = errors.New("summary unavailable")
 )

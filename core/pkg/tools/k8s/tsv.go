@@ -118,6 +118,46 @@ func TableToTSV(table *metav1.Table, v Verbosity, includeNamespace bool) (TSV, e
 	return TSV{Columns: cols, Rows: rows}, nil
 }
 
+// TableToSummary converts the one-row Table of a single object into an
+// ordered summary.
+//
+// Every column is included regardless of Priority, in Table column order.
+// Columns named "Name" (case-insensitive) are omitted: the object already
+// carries its name. Each entry is a map with exactly one key (the column
+// name, original casing) whose value is cellString of the row cell. Duplicate
+// column names yield duplicate entries. When no column remains (a Table with
+// only a Name column) the result is an empty, non-nil slice.
+//
+// Raises:
+//
+//	ErrSummaryUnavailable: table is nil
+//	ErrSummaryUnavailable: table has zero rows
+//	ErrSummaryUnavailable: table has more than one row (message states the count)
+//	ErrSummaryUnavailable: the row has fewer cells than the Table has columns
+func TableToSummary(table *metav1.Table) ([]any, error) {
+	if table == nil {
+		return nil, fmt.Errorf("%w: table is nil", ErrSummaryUnavailable)
+	}
+	switch n := len(table.Rows); {
+	case n == 0:
+		return nil, fmt.Errorf("%w: table has no rows", ErrSummaryUnavailable)
+	case n > 1:
+		return nil, fmt.Errorf("%w: table has %d rows, want 1", ErrSummaryUnavailable, n)
+	}
+	cells := table.Rows[0].Cells
+	if len(cells) < len(table.ColumnDefinitions) {
+		return nil, fmt.Errorf("%w: row has %d cells for %d columns", ErrSummaryUnavailable, len(cells), len(table.ColumnDefinitions))
+	}
+	out := []any{}
+	for i, col := range table.ColumnDefinitions {
+		if strings.EqualFold(col.Name, "Name") {
+			continue
+		}
+		out = append(out, map[string]any{col.Name: cellString(cells[i])})
+	}
+	return out, nil
+}
+
 // hasNameColumn reports whether the Table defines a "Name" column.
 func hasNameColumn(table *metav1.Table) bool {
 	for _, c := range table.ColumnDefinitions {

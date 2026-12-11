@@ -11,4 +11,9 @@ const (
 	MaxDescribeEvents = 100
 	// MaxExplainDepth bounds recursive schema expansion (explain, full).
 	MaxExplainDepth = 10
+	// MaxDescribeDepth is the deepest nesting level (counted in map keys from
+	// the root, lists adding none) at which describe at standard still expands
+	// a map or list; anything deeper is replaced by an "<N fields>" or
+	// "<N items>" placeholder. A hard limit, not a default.
+	MaxDescribeDepth = 3
 )

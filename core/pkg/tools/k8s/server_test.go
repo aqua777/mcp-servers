@@ -70,6 +70,21 @@ func (s *serverSuite) TestAPIVersionsSchemaRequiresVerbosity() {
 	}
 }
 
+func (s *serverSuite) TestDescribeDescriptionExplainsVerbosity() {
+	srv, err := NewServerWithCluster(newFakeCluster(newGroupsDiscovery(fixtureGroups(), nil)))
+	s.Require().NoError(err)
+	res, err := connectClient(s.T(), srv).ListTools(context.Background(), nil)
+	s.Require().NoError(err)
+	for _, tool := range res.Tools {
+		if tool.Name == ToolDescribe {
+			s.Contains(tool.Description, "summary")
+			s.Contains(tool.Description, "complete object")
+			return
+		}
+	}
+	s.Fail("describe tool not listed")
+}
+
 func (s *serverSuite) TestTextResultAppendsWarnings() {
 	res := textResult("payload", "  first ", "second")
 	s.Require().Len(res.Content, 3)

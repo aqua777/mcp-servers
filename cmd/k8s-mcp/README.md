@@ -11,12 +11,47 @@ Every tool requires `verbosity`: `minimal`, `standard` or `full`.
 | `api_versions` | API group/versions served by the cluster (TSV) |
 | `api_resources` | API resources, filterable by `apiGroup`, `namespaced`, `verbs` (TSV) |
 | `get` | A list as TSV (`labelSelector`, `fieldSelector`, `limit`, at most 1000 rows) or one object by `name` as YAML |
-| `describe` | One object as structured YAML: object, owner references, pod container statuses, events |
+| `describe` | One object as structured YAML: summary header, object, owner references, pod container statuses, events. `standard` is a summary, `full` is the complete object (see [describe output](#describe-output)) |
 | `explain` | Resource schema or a dotted `fieldPath` from the OpenAPI v3 document (YAML) |
 | `logs` | Pod logs as text, at most 1 MiB; `container` (required for multi-container pods), `previous`, `tailLines`, `sinceSeconds`, `timestamps` |
 | `top` | Node or pod CPU/memory from `metrics.k8s.io` (TSV); needs metrics-server |
 
 Namespaced resources need `namespace` (or `allNamespaces` for lists); the kubeconfig namespace is never used. Secret `data`/`stringData` values are always redacted. Pod logs are returned verbatim and may contain secrets.
+
+## describe output
+
+`describe` returns structured YAML whose size depends on `verbosity`:
+
+- `minimal`: identity and owner references only.
+- `standard`: a **summary**, not the whole object. It has a `summary` header, a trimmed `object`, `ownerReferences`, `containerStatuses` (Pods) and `events`.
+- `full`: the **complete object** (managedFields and the last-applied annotation are still removed, Secret values are still redacted), with complete container status entries and events.
+
+The `standard` summary is built from two kind-agnostic mechanisms, with no per-kind field mapping:
+
+1. `summary` is an ordered list of single-key maps, one per column of the object's server-side Table (the columns `kubectl get -o wide` shows, and the declared printer columns for CRDs), in the server's column order, without the `Name` column. Cells are strings.
+
+   ```yaml
+   summary:
+   - Ready: 3/3
+   - Age: 41d
+   - Containers: app,sidecar
+   ```
+
+2. `object` is trimmed: every `annotations` map is removed at every depth, and maps and lists nested deeper than `MaxDescribeDepth` (3, counted in map keys from the root; lists add no depth) are replaced by `<N fields>` or `<N items>` placeholders (for example `containers: <7 items>`). Scalars, empty maps and empty lists are kept. For Pods, `object.status.containerStatuses` and `initContainerStatuses` are omitted because the top-level `containerStatuses` block carries them; `status.ephemeralContainerStatuses` stays in `object` (the block does not render it) and is subject to the depth cap.
+
+Consequences: a Pod's `resources.limits` and `valueFrom` show as placeholders, a CRD field literally named `annotations` is dropped, and wide shallow content is not shortened. Use `verbosity=full` for the complete object.
+
+`standard` makes one extra API request (the Table of the object, selected by `metadata.name`). If it fails (aggregated API without Table support, missing `list` permission, no or several matching rows, a row for another object), `describe` still succeeds, omits `summary` and adds a content block `# warning: summary unavailable: <reason>`. A cancelled or timed-out request fails the call. `minimal` and `full` make no Table request.
+
+### Measuring the reduction on a real cluster
+
+This is a manual step, not part of the tests.
+
+1. Start `k8s-mcp --kubeconfig <file> --context <ctx> --listen 127.0.0.1:8080`.
+2. With any MCP client (for example the MCP Inspector), call `describe` with `resource=deployments`, `name=<deployment>`, `namespace=<ns>` at `full` and at `standard`.
+3. Count the lines of the first content block of each result (`wc -l`) and compare. The estimate for a Deployment with 7 containers and 8 volumes is about 300 lines down to roughly 60-80; record the actual counts.
+4. Repeat for one Pod, one CRD instance and one Secret; confirm the Secret shows only `<redacted>` values.
+5. Note any `# warning: summary unavailable` blocks and their reason.
 
 ## Installation
 

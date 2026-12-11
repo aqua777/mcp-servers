@@ -1,0 +1,12 @@
+object:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: web-1
+    namespace: prod
+ownerReferences:
+- apiVersion: apps/v1
+  controller: true
+  kind: ReplicaSet
+  name: web-abc
+  uid: rs-uid
