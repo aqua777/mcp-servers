@@ -16,29 +16,32 @@ A Go implementation of the Filesystem MCP Server. Provides sandboxed read/write/
 
 ## Installation
 
+From the repository root (requires Go 1.24+):
+
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/fs-mcp@latest
+make install SERVERS=fs-mcp                  # -> $HOME/.local/bin/fs-mcp
+make install SERVERS=fs-mcp BINDIR=/usr/local/bin SUDO=sudo   # custom location
+```
+
+`BINDIR` defaults to `$HOME/.local/bin`; it is created if missing and a hint is printed if it is not in your `PATH`. See the [top-level README](../../README.md#installation) for details.
+
+Alternatively, with the Go toolchain only: `go install github.com/aqua777/mcp-servers/cmd/fs-mcp@latest` (installs into `$(go env GOBIN)` or `$(go env GOPATH)/bin`).
+
+### Uninstallation
+
+```bash
+make uninstall SERVERS=fs-mcp                # use the same BINDIR/SUDO as for install
 ```
 
 ## Usage
 
-One or more allowed directories must be passed via `--allowed-directories` (or `-d`):
+At least one allowed directory is **required**, passed with `--allowed-directories` (`-d`, repeatable). All tool paths are resolved and confined to these directories (symlinks included); anything outside is rejected. Positional arguments are not supported.
 
 ```bash
-# Build
-go build -o /tmp/fs-mcp ./cmd/fs-mcp
-
-# Grant access to a single directory
-/tmp/fs-mcp --allowed-directories /home/user/projects
-
-# Grant access to multiple directories
-/tmp/fs-mcp --allowed-directories /home/user/projects --allowed-directories /home/user/notes
-
-# Enable AI-first mode (JSON output by default, structured errors)
-/tmp/fs-mcp --ai-mode --allowed-directories /home/user/projects
-
-# Set default output format explicitly
-/tmp/fs-mcp --output json --allowed-directories /home/user/projects
+fs-mcp --allowed-directories ~/projects
+fs-mcp --allowed-directories ~/projects --allowed-directories ~/notes   # several directories
+fs-mcp --ai-mode --allowed-directories ~/projects                        # JSON output + structured errors
+fs-mcp --output json --allowed-directories ~/projects                    # default output format
 ```
 
 ### Flags
@@ -97,29 +100,20 @@ go build -o /tmp/fs-mcp ./cmd/fs-mcp
 | `path` | string | — | Path of the symlink to create (must be within allowed directories) |
 | `format` | string | server default | Output format: `text` or `json` |
 
-## IDE Configuration
+## MCP client configuration
 
-Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude Desktop / Claude Code):
-
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "/tmp/fs-mcp",
-      "args": ["/home/user/projects"]
-    }
-  }
-}
+Claude Code:
+```bash
+claude mcp add filesystem -- fs-mcp --allowed-directories /Users/you/projects --allowed-directories /Users/you/notes
 ```
 
-To allow access to multiple directories:
-
+`mcp_config.json` (Windsurf) / `claude_desktop_config.json` (Claude Desktop). GUI clients often do not inherit your shell `PATH`, so use the absolute path to the binary (e.g. `/Users/you/.local/bin/fs-mcp`) and absolute directories (`~` is not expanded in JSON):
 ```json
 {
   "mcpServers": {
     "filesystem": {
-      "command": "/tmp/fs-mcp",
-      "args": ["/home/user/projects", "/home/user/notes"]
+      "command": "fs-mcp",
+      "args": ["--allowed-directories", "/Users/you/projects", "--allowed-directories", "/Users/you/notes"]
     }
   }
 }
@@ -128,7 +122,7 @@ To allow access to multiple directories:
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/fs-mcp /home/user/projects
+npx @modelcontextprotocol/inspector fs-mcp --allowed-directories ~/projects
 ```
 
 ## Examples

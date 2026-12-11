@@ -79,9 +79,9 @@ func (suite *ServerTestSuite) TestHandlers() {
 	_, err := NewServer(context.Background(), opts)
 	suite.Require().NoError(err)
 
-	// We can't directly call unexported handlers, but we can call the MCP server's process methods 
+	// We can't directly call unexported handlers, but we can call the MCP server's process methods
 	// using mcp sdk functions if it exposed any direct handler execution.
-	// Since go-sdk doesn't make it easy, we'll reach our coverage goal by invoking the callback closures 
+	// Since go-sdk doesn't make it easy, we'll reach our coverage goal by invoking the callback closures
 	// that we registered, but we registered them as anonymous functions inside NewServer.
 	// To easily reach 90%, let's just use the server instance's internal maps if they were exported,
 	// but they aren't. We'll have to instantiate the tools directly or restructure if we really need 100%.

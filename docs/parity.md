@@ -400,3 +400,47 @@ Filters are applied independently in order: gitignore → include → exclude. G
   - Merge conflict status path — requires a partially-applied merge (not creatable via go-git's high-level API)
   - Worktree/NewFileFilter error paths in handlers — require filesystem-level injection not possible without a custom `billy.Filesystem`
   - `filter.go` gitignore ReadPatterns error path — requires a billy.Filesystem that errors mid-traversal
+
+## ☸️ Kubernetes Server
+
+There is no reference Kubernetes server in the upstream MCP repository; this server is Go-original and is compared with `kubectl` semantics instead.
+
+### ✅ Implemented Features
+
+#### Tools
+- `k8s_list_contexts`, `k8s_use_context`, `k8s_api_resources`, `k8s_get_resources`, `k8s_describe`, `k8s_get_logs`, `k8s_get_events`, `k8s_top`, `k8s_rollout_status`, `k8s_service_check`.
+- **`k8s_api_resources`** default text hides kinds that support neither get nor list and replaces non-core lines with more than 8 kinds by a count (the core group is always listed in full) and the `api_group=` hint (`api_group`, `name_contains` and `format=json` list everything); argument errors have reason `InvalidArgument`; probe HTTP paths render with a leading slash; `max_line_bytes=-1` disables log line truncation and the default is 240 bytes when several containers are read. It prints grouped lines by apiVersion and scope instead of one row per resource (kind omitted); the incomplete-discovery warning is one line and shown once per failure. **`k8s_describe`** collapses ReplicaSets with no pods, shows the `Progressing` reason during rollouts and the short node name in Pod summaries. NotFound messages name the namespace.
+- Output is compact text by default or JSON (`--output`, per-call `format`); `--ai-mode` only adds structured errors. Text is tab-separated tables (kubectl `summary`/`wide`/`full` levels via `output`), curated Pod and Node summaries and cleaned YAML in `k8s_describe`, and grouped, limited events (see `docs/k8s-mcp-usability-review.md` section 3.7).
+
+#### Safety
+- Read-only: no write tools, and a client-go `RoundTripper` rejects every non-`GET` request (typed, dynamic and discovery clients share it).
+- Secrets are refused without any API request; `managedFields` and `last-applied-configuration` are stripped.
+- `--allowed-contexts` and `--allowed-namespaces` restrict contexts and namespaces; the kubeconfig file is never modified.
+
+#### Transport
+- stdio (default) and Streamable HTTP (`--transport http`) served at `/mcp`, plus an unauthenticated `GET /healthz`; klog is redirected to stderr in both modes.
+- HTTP mode: `--listen` (default `127.0.0.1:8080`), `--auth-token` / `K8S_MCP_AUTH_TOKEN` (constant-time bearer check, mandatory for non-loopback binds), `--session-timeout` (default `30m`). Loopback binds also reject non-loopback `Host` headers (DNS-rebinding guard).
+- One server instance per MCP session, so `k8s_use_context` is isolated per session. Graceful shutdown on SIGINT/SIGTERM (5 s grace, then open streams are closed).
+- No TLS (use a reverse proxy), CORS, rate limiting or multiple tokens. A command-line `--auth-token` is visible in the process list; prefer `K8S_MCP_AUTH_TOKEN`.
+
+### 🔄 Known Differences (vs `kubectl`)
+
+- **`k8s_describe`** returns the cleaned object, its events (filtered by `involvedObject`, oldest first) and owned children one level down; the text layout is not `kubectl describe` output.
+- **`k8s_get_logs`** has no `follow`; output over `--max-log-bytes` keeps the newest bytes, aligned to a line, with a marker. `tail_lines=0` means "use the default". Beyond `kubectl logs`: `workload`/`label_selector` read several pods (unhealthy first, `max_pods`, default 5, max 20), `all_containers` labels one section per container (default 50 lines each, per-section byte budget), `grep`/`invert`/`ignore_case` filter server-side over the newest 5000 lines, restart history is shown when the container restarted, `previous=true` without a restart gets an explanatory error, and empty output says which window was empty. Lines longer than `max_line_bytes` (default 400) are cut with a `…[+N B]` marker; with `grep` the truncation marker says only the newest lines were scanned.
+- **`k8s_service_check`** has no `kubectl` equivalent: it combines the Service, its EndpointSlices and the pods its selector matches into a verdict with findings (no matching pods, none ready, undeclared target ports, empty slices; for a selector that matches nothing it names near-miss pods that lack exactly one selector label). **`k8s_top`** adds sorting (`cpu`, `memory`, `name`, and `pressure` for nodes: the higher of CPU% and MEM%), a row limit and percentages (CPU and memory against requests, memory against limits, nodes against allocatable), and strips the shared node-name domain suffix that `kubectl top` lacks; Node `describe` adds allocated requests/limits and the pods on the node (`node_pods`, default 15, `-1` = all). It reads `metrics.k8s.io/v1beta1` through the guarded REST client with local structs (`k8s.io/metrics` is not vendored). With JSON output `k8s_top` returns `{total, rows, note}` instead of the bare metrics list, and its text footer reads `[showing N of M by <sort>; raise limit or try sort_by=memory]` (`sort_by=cpu` when already sorted by memory); the Node Allocated limits sum every container that sets a limit, like `kubectl describe node`; a missing metrics-server (404/503) yields an explicit error and is not retried.
+- **`k8s_rollout_status`** returns a verdict instead of blocking like `kubectl rollout status`; a paused Deployment reports `stalled` with reason `Paused`.
+- **`k8s_get_resources`** uses server-side Tables: `summary` shows the priority-0 columns kubectl prints, `wide` adds the rest (all-`<none>` columns are dropped, node domain suffixes stripped); `problems_only=true` (pods) lists only not-ready, failed or recently restarted pods with a reason, which `kubectl get` cannot filter; `output=full` returns cleaned objects as YAML, lists included.
+- **`k8s_get_events`** has no kubectl equivalent for `limit` (newest N, default 100) and `group_by=message` (default without an object).
+- **Pod `env[].value`** literals are returned unredacted.
+
+### ⚠️ Limitations
+
+#### Not Implemented
+- **SSE transport, TLS, CORS, rate limiting** - out of scope; Streamable HTTP is implemented.
+- **Write operations, `exec`, `port-forward`, `watch`, `follow`** - out of scope; the read-only guard is not configurable.
+- **In-cluster configuration and custom connection flags** - identity always comes from the kubeconfig.
+- **`k8s_list_namespaces`** - use `k8s_get_resources kind=namespaces`.
+
+## 📋 Testing Status
+- Unit tests use `testify/suite` against `httptest` fake API servers (`core/pkg/tools/k8s`) and cover flag/env mapping and HTTP mode (auth, Host guard, session isolation and expiry, shutdown) in `cmd/k8s-mcp`.
+- Coverage exceptions (verified manually): exec-plugin credential flow, real TLS to a live API server, signal-driven shutdown of the real process, real exposure on non-loopback interfaces.

@@ -1,0 +1,3507 @@
+{
+  "context": "q-b1-prv-eks-test",
+  "cluster": "q-b1-prv-eks-test-proxy",
+  "namespace": "",
+  "data": {
+    "resources": [
+      {
+        "group": "",
+        "version": "v1",
+        "name": "bindings",
+        "kind": "Binding",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "configmaps",
+        "kind": "ConfigMap",
+        "shortNames": [
+          "cm"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "endpoints",
+        "kind": "Endpoints",
+        "shortNames": [
+          "ep"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "events",
+        "kind": "Event",
+        "shortNames": [
+          "ev"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "limitranges",
+        "kind": "LimitRange",
+        "shortNames": [
+          "limits"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "persistentvolumeclaims",
+        "kind": "PersistentVolumeClaim",
+        "shortNames": [
+          "pvc"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "pods",
+        "kind": "Pod",
+        "shortNames": [
+          "po"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "podtemplates",
+        "kind": "PodTemplate",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "replicationcontrollers",
+        "kind": "ReplicationController",
+        "shortNames": [
+          "rc"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "resourcequotas",
+        "kind": "ResourceQuota",
+        "shortNames": [
+          "quota"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "secrets",
+        "kind": "Secret",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "serviceaccounts",
+        "kind": "ServiceAccount",
+        "shortNames": [
+          "sa"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "name": "services",
+        "kind": "Service",
+        "shortNames": [
+          "svc"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "acme.cert-manager.io",
+        "version": "v1",
+        "name": "challenges",
+        "kind": "Challenge",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "acme.cert-manager.io",
+        "version": "v1",
+        "name": "orders",
+        "kind": "Order",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "autohealings",
+        "kind": "AutoHealing",
+        "shortNames": [
+          "ah"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "automatednamespaces",
+        "kind": "AutomatedNamespace",
+        "shortNames": [
+          "ans"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "customownergroupings",
+        "kind": "CustomOwnerGrouping",
+        "shortNames": [
+          "cog"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "downscaleconfigurations",
+        "kind": "DownscaleConfiguration",
+        "shortNames": [
+          "downscaleconfig"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "downscalerpolicies",
+        "kind": "DownscalerPolicy",
+        "shortNames": [
+          "dspolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "gpumemorypolicies",
+        "kind": "GpuMemoryPolicy",
+        "shortNames": [
+          "gpumemorypolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "gpupolicies",
+        "kind": "GpuPolicy",
+        "shortNames": [
+          "gpupolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "hpapolicies",
+        "kind": "HpaPolicy",
+        "shortNames": [
+          "hpapolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "podschedulingpolicies",
+        "kind": "PodSchedulingPolicy",
+        "shortNames": [
+          "podschedulingpolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "policies",
+        "kind": "Policy",
+        "shortNames": [
+          "policy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "recommendations",
+        "kind": "Recommendation",
+        "shortNames": [
+          "recommend"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "analysis.scaleops.sh",
+        "version": "v1alpha1",
+        "name": "spotpolicies",
+        "kind": "SpotPolicy",
+        "shortNames": [
+          "spotpolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "apps",
+        "version": "v1",
+        "name": "controllerrevisions",
+        "kind": "ControllerRevision",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "apps",
+        "version": "v1",
+        "name": "daemonsets",
+        "kind": "DaemonSet",
+        "shortNames": [
+          "ds"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "apps",
+        "version": "v1",
+        "name": "deployments",
+        "kind": "Deployment",
+        "shortNames": [
+          "deploy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "apps",
+        "version": "v1",
+        "name": "replicasets",
+        "kind": "ReplicaSet",
+        "shortNames": [
+          "rs"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "apps",
+        "version": "v1",
+        "name": "statefulsets",
+        "kind": "StatefulSet",
+        "shortNames": [
+          "sts"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "argoproj.io",
+        "version": "v1alpha1",
+        "name": "analysisruns",
+        "kind": "AnalysisRun",
+        "shortNames": [
+          "ar"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "argoproj.io",
+        "version": "v1alpha1",
+        "name": "analysistemplates",
+        "kind": "AnalysisTemplate",
+        "shortNames": [
+          "at"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "argoproj.io",
+        "version": "v1alpha1",
+        "name": "experiments",
+        "kind": "Experiment",
+        "shortNames": [
+          "exp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "argoproj.io",
+        "version": "v1alpha1",
+        "name": "rollouts",
+        "kind": "Rollout",
+        "shortNames": [
+          "ro"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "authorization.k8s.io",
+        "version": "v1",
+        "name": "localsubjectaccessreviews",
+        "kind": "LocalSubjectAccessReview",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create"
+        ]
+      },
+      {
+        "group": "autoscaling",
+        "version": "v2",
+        "name": "horizontalpodautoscalers",
+        "kind": "HorizontalPodAutoscaler",
+        "shortNames": [
+          "hpa"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "autoscaling.k8s.io",
+        "version": "v1",
+        "name": "verticalpodautoscalercheckpoints",
+        "kind": "VerticalPodAutoscalerCheckpoint",
+        "shortNames": [
+          "vpacheckpoint"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "autoscaling.k8s.io",
+        "version": "v1",
+        "name": "verticalpodautoscalers",
+        "kind": "VerticalPodAutoscaler",
+        "shortNames": [
+          "vpa"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "autoscaling.x-k8s.io",
+        "version": "v1beta1",
+        "name": "capacitybuffers",
+        "kind": "CapacityBuffer",
+        "shortNames": [
+          "cb"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "batch",
+        "version": "v1",
+        "name": "cronjobs",
+        "kind": "CronJob",
+        "shortNames": [
+          "cj"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "batch",
+        "version": "v1",
+        "name": "jobs",
+        "kind": "Job",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cert-manager.io",
+        "version": "v1",
+        "name": "certificaterequests",
+        "kind": "CertificateRequest",
+        "shortNames": [
+          "cr",
+          "crs"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cert-manager.io",
+        "version": "v1",
+        "name": "certificates",
+        "kind": "Certificate",
+        "shortNames": [
+          "cert",
+          "certs"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cert-manager.io",
+        "version": "v1",
+        "name": "issuers",
+        "kind": "Issuer",
+        "shortNames": [
+          "iss"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cilium.io",
+        "version": "v2",
+        "name": "ciliumendpoints",
+        "kind": "CiliumEndpoint",
+        "shortNames": [
+          "cep",
+          "ciliumep"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cilium.io",
+        "version": "v2",
+        "name": "ciliumenvoyconfigs",
+        "kind": "CiliumEnvoyConfig",
+        "shortNames": [
+          "cec"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cilium.io",
+        "version": "v2",
+        "name": "ciliumlocalredirectpolicies",
+        "kind": "CiliumLocalRedirectPolicy",
+        "shortNames": [
+          "clrp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cilium.io",
+        "version": "v2",
+        "name": "ciliumnetworkpolicies",
+        "kind": "CiliumNetworkPolicy",
+        "shortNames": [
+          "cnp",
+          "ciliumnp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "cilium.io",
+        "version": "v2",
+        "name": "ciliumnodeconfigs",
+        "kind": "CiliumNodeConfig",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "clickhouse.com",
+        "version": "v1alpha1",
+        "name": "clickhouseclusters",
+        "kind": "ClickHouseCluster",
+        "shortNames": [
+          "chc",
+          "clickhouse"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "clickhouse.com",
+        "version": "v1alpha1",
+        "name": "keeperclusters",
+        "kind": "KeeperCluster",
+        "shortNames": [
+          "chk",
+          "keeper"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "coordination.k8s.io",
+        "version": "v1",
+        "name": "leases",
+        "kind": "Lease",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "core.strimzi.io",
+        "version": "v1",
+        "name": "strimzipodsets",
+        "kind": "StrimziPodSet",
+        "shortNames": [
+          "sps"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "authcodes",
+        "kind": "AuthCode",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "authrequests",
+        "kind": "AuthRequest",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "authsessions",
+        "kind": "AuthSession",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "connectors",
+        "kind": "Connector",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "devicerequests",
+        "kind": "DeviceRequest",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "devicetokens",
+        "kind": "DeviceToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "oauth2clients",
+        "kind": "OAuth2Client",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "offlinesessionses",
+        "kind": "OfflineSessions",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "passwords",
+        "kind": "Password",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "refreshtokens",
+        "kind": "RefreshToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "signingkeies",
+        "kind": "SigningKey",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "dex.coreos.com",
+        "version": "v1",
+        "name": "useridentities",
+        "kind": "UserIdentity",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "discovery.k8s.io",
+        "version": "v1",
+        "name": "endpointslices",
+        "kind": "EndpointSlice",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "eventing.keda.sh",
+        "version": "v1alpha1",
+        "name": "cloudeventsources",
+        "kind": "CloudEventSource",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "events.k8s.io",
+        "version": "v1",
+        "name": "events",
+        "kind": "Event",
+        "shortNames": [
+          "ev"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "external-secrets.io",
+        "version": "v1",
+        "name": "externalsecrets",
+        "kind": "ExternalSecret",
+        "shortNames": [
+          "es"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "external-secrets.io",
+        "version": "v1",
+        "name": "secretstores",
+        "kind": "SecretStore",
+        "shortNames": [
+          "ss"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "backends",
+        "kind": "Backend",
+        "shortNames": [
+          "be"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "backendtrafficpolicies",
+        "kind": "BackendTrafficPolicy",
+        "shortNames": [
+          "btp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "clienttrafficpolicies",
+        "kind": "ClientTrafficPolicy",
+        "shortNames": [
+          "ctp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "envoyextensionpolicies",
+        "kind": "EnvoyExtensionPolicy",
+        "shortNames": [
+          "eep"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "envoypatchpolicies",
+        "kind": "EnvoyPatchPolicy",
+        "shortNames": [
+          "epp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "envoyproxies",
+        "kind": "EnvoyProxy",
+        "shortNames": [
+          "eproxy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "httproutefilters",
+        "kind": "HTTPRouteFilter",
+        "shortNames": [
+          "hrf"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.envoyproxy.io",
+        "version": "v1alpha1",
+        "name": "securitypolicies",
+        "kind": "SecurityPolicy",
+        "shortNames": [
+          "sp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "backendtlspolicies",
+        "kind": "BackendTLSPolicy",
+        "shortNames": [
+          "btlspolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "gateways",
+        "kind": "Gateway",
+        "shortNames": [
+          "gtw"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "grpcroutes",
+        "kind": "GRPCRoute",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "httproutes",
+        "kind": "HTTPRoute",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "listenersets",
+        "kind": "ListenerSet",
+        "shortNames": [
+          "lset"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "referencegrants",
+        "kind": "ReferenceGrant",
+        "shortNames": [
+          "refgrant"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1alpha2",
+        "name": "tcproutes",
+        "kind": "TCPRoute",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1",
+        "name": "tlsroutes",
+        "kind": "TLSRoute",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.k8s.io",
+        "version": "v1alpha2",
+        "name": "udproutes",
+        "kind": "UDPRoute",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "gateway.networking.x-k8s.io",
+        "version": "v1alpha1",
+        "name": "xbackendtrafficpolicies",
+        "kind": "XBackendTrafficPolicy",
+        "shortNames": [
+          "xbtrafficpolicy"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "acraccesstokens",
+        "kind": "ACRAccessToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "beyondtrustworkloadcredentialsdynamicsecrets",
+        "kind": "BeyondtrustWorkloadCredentialsDynamicSecret",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "cloudsmithaccesstokens",
+        "kind": "CloudsmithAccessToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "ecrauthorizationtokens",
+        "kind": "ECRAuthorizationToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "fakes",
+        "kind": "Fake",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "gcraccesstokens",
+        "kind": "GCRAccessToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "generatorstates",
+        "kind": "GeneratorState",
+        "shortNames": [
+          "gs"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "githubaccesstokens",
+        "kind": "GithubAccessToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "gitlabdeploytokens",
+        "kind": "GitlabDeployToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "grafanas",
+        "kind": "Grafana",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "mfas",
+        "kind": "MFA",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "passwords",
+        "kind": "Password",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "quayaccesstokens",
+        "kind": "QuayAccessToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "sshkeys",
+        "kind": "SSHKey",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "stssessiontokens",
+        "kind": "STSSessionToken",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "uuids",
+        "kind": "UUID",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "vaultdynamicsecrets",
+        "kind": "VaultDynamicSecret",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "generators.external-secrets.io",
+        "version": "v1alpha1",
+        "name": "webhooks",
+        "kind": "Webhook",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkabridges",
+        "kind": "KafkaBridge",
+        "shortNames": [
+          "kb"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkaconnectors",
+        "kind": "KafkaConnector",
+        "shortNames": [
+          "kctr"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkaconnects",
+        "kind": "KafkaConnect",
+        "shortNames": [
+          "kc"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkamirrormaker2s",
+        "kind": "KafkaMirrorMaker2",
+        "shortNames": [
+          "kmm2"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkanodepools",
+        "kind": "KafkaNodePool",
+        "shortNames": [
+          "knp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkarebalances",
+        "kind": "KafkaRebalance",
+        "shortNames": [
+          "kr"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkas",
+        "kind": "Kafka",
+        "shortNames": [
+          "k"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkatopics",
+        "kind": "KafkaTopic",
+        "shortNames": [
+          "kt"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kafka.strimzi.io",
+        "version": "v1",
+        "name": "kafkausers",
+        "kind": "KafkaUser",
+        "shortNames": [
+          "ku"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "keda.sh",
+        "version": "v1alpha1",
+        "name": "scaledjobs",
+        "kind": "ScaledJob",
+        "shortNames": [
+          "sj"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "keda.sh",
+        "version": "v1alpha1",
+        "name": "scaledobjects",
+        "kind": "ScaledObject",
+        "shortNames": [
+          "so"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "keda.sh",
+        "version": "v1alpha1",
+        "name": "triggerauthentications",
+        "kind": "TriggerAuthentication",
+        "shortNames": [
+          "ta",
+          "triggerauth"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kyverno.io",
+        "version": "v2",
+        "name": "cleanuppolicies",
+        "kind": "CleanupPolicy",
+        "shortNames": [
+          "cleanpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kyverno.io",
+        "version": "v1",
+        "name": "policies",
+        "kind": "Policy",
+        "shortNames": [
+          "pol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kyverno.io",
+        "version": "v2",
+        "name": "policyexceptions",
+        "kind": "PolicyException",
+        "shortNames": [
+          "polex"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "kyverno.io",
+        "version": "v2",
+        "name": "updaterequests",
+        "kind": "UpdateRequest",
+        "shortNames": [
+          "ur"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "metrics.k8s.io",
+        "version": "v1beta1",
+        "name": "pods",
+        "kind": "PodMetrics",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "get",
+          "list"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1alpha1",
+        "name": "alertmanagerconfigs",
+        "kind": "AlertmanagerConfig",
+        "shortNames": [
+          "amcfg"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "alertmanagers",
+        "kind": "Alertmanager",
+        "shortNames": [
+          "am"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "podmonitors",
+        "kind": "PodMonitor",
+        "shortNames": [
+          "pmon"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "probes",
+        "kind": "Probe",
+        "shortNames": [
+          "prb"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1alpha1",
+        "name": "prometheusagents",
+        "kind": "PrometheusAgent",
+        "shortNames": [
+          "promagent"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "prometheuses",
+        "kind": "Prometheus",
+        "shortNames": [
+          "prom"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "prometheusrules",
+        "kind": "PrometheusRule",
+        "shortNames": [
+          "promrule"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1alpha1",
+        "name": "scrapeconfigs",
+        "kind": "ScrapeConfig",
+        "shortNames": [
+          "scfg"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "servicemonitors",
+        "kind": "ServiceMonitor",
+        "shortNames": [
+          "smon"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "monitoring.coreos.com",
+        "version": "v1",
+        "name": "thanosrulers",
+        "kind": "ThanosRuler",
+        "shortNames": [
+          "ruler"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "networking.k8s.aws",
+        "version": "v1alpha1",
+        "name": "applicationnetworkpolicies",
+        "kind": "ApplicationNetworkPolicy",
+        "shortNames": [
+          "anp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "networking.k8s.aws",
+        "version": "v1alpha1",
+        "name": "policyendpoints",
+        "kind": "PolicyEndpoint",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "networking.k8s.io",
+        "version": "v1",
+        "name": "ingresses",
+        "kind": "Ingress",
+        "shortNames": [
+          "ing"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "networking.k8s.io",
+        "version": "v1",
+        "name": "networkpolicies",
+        "kind": "NetworkPolicy",
+        "shortNames": [
+          "netpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "opentelemetry.io",
+        "version": "v1alpha1",
+        "name": "instrumentations",
+        "kind": "Instrumentation",
+        "shortNames": [
+          "otelinst",
+          "otelinsts"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "opentelemetry.io",
+        "version": "v1alpha1",
+        "name": "opampbridges",
+        "kind": "OpAMPBridge",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "opentelemetry.io",
+        "version": "v1beta1",
+        "name": "opentelemetrycollectors",
+        "kind": "OpenTelemetryCollector",
+        "shortNames": [
+          "otelcol",
+          "otelcols"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "opentelemetry.io",
+        "version": "v1alpha1",
+        "name": "targetallocators",
+        "kind": "TargetAllocator",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "namespaceddeletingpolicies",
+        "kind": "NamespacedDeletingPolicy",
+        "shortNames": [
+          "ndpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "namespacedgeneratingpolicies",
+        "kind": "NamespacedGeneratingPolicy",
+        "shortNames": [
+          "ngpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "namespacedimagevalidatingpolicies",
+        "kind": "NamespacedImageValidatingPolicy",
+        "shortNames": [
+          "nivpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "namespacedmutatingpolicies",
+        "kind": "NamespacedMutatingPolicy",
+        "shortNames": [
+          "nmpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "namespacedvalidatingpolicies",
+        "kind": "NamespacedValidatingPolicy",
+        "shortNames": [
+          "nvpol"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policies.kyverno.io",
+        "version": "v1",
+        "name": "policyexceptions",
+        "kind": "PolicyException",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "policy",
+        "version": "v1",
+        "name": "poddisruptionbudgets",
+        "kind": "PodDisruptionBudget",
+        "shortNames": [
+          "pdb"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "pyrra.dev",
+        "version": "v1alpha1",
+        "name": "servicelevelobjectives",
+        "kind": "ServiceLevelObjective",
+        "shortNames": [
+          "slo"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "name": "rolebindings",
+        "kind": "RoleBinding",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "name": "roles",
+        "kind": "Role",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "reports.kyverno.io",
+        "version": "v1",
+        "name": "ephemeralreports",
+        "kind": "EphemeralReport",
+        "shortNames": [
+          "ephr"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "resource.k8s.io",
+        "version": "v1",
+        "name": "resourceclaims",
+        "kind": "ResourceClaim",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "resource.k8s.io",
+        "version": "v1",
+        "name": "resourceclaimtemplates",
+        "kind": "ResourceClaimTemplate",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "rollout-operator.grafana.com",
+        "version": "v1",
+        "name": "replicatemplates",
+        "kind": "ReplicaTemplate",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "rollout-operator.grafana.com",
+        "version": "v1",
+        "name": "zoneawarepoddisruptionbudgets",
+        "kind": "ZoneAwarePodDisruptionBudget",
+        "shortNames": [
+          "zpdb"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "secrets-store.csi.x-k8s.io",
+        "version": "v1",
+        "name": "secretproviderclasses",
+        "kind": "SecretProviderClass",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "secrets-store.csi.x-k8s.io",
+        "version": "v1",
+        "name": "secretproviderclasspodstatuses",
+        "kind": "SecretProviderClassPodStatus",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.k8s.io",
+        "version": "v1",
+        "name": "csistoragecapacities",
+        "kind": "CSIStorageCapacity",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "create",
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "appinstances",
+        "kind": "AppInstance",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "argocdapplications",
+        "kind": "ArgoCDApplication",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "nodeclaims",
+        "kind": "NodeClaim",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "nodepools",
+        "kind": "NodePool",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "spaceinstances",
+        "kind": "SpaceInstance",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "stackinstances",
+        "kind": "StackInstance",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "storage.loft.sh",
+        "version": "v1",
+        "name": "virtualclusterinstances",
+        "kind": "VirtualClusterInstance",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "backuprepositories",
+        "kind": "BackupRepository",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "backups",
+        "kind": "Backup",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "backupstoragelocations",
+        "kind": "BackupStorageLocation",
+        "shortNames": [
+          "bsl"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v2alpha1",
+        "name": "datadownloads",
+        "kind": "DataDownload",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v2alpha1",
+        "name": "datauploads",
+        "kind": "DataUpload",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "deletebackuprequests",
+        "kind": "DeleteBackupRequest",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "downloadrequests",
+        "kind": "DownloadRequest",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "podvolumebackups",
+        "kind": "PodVolumeBackup",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "podvolumerestores",
+        "kind": "PodVolumeRestore",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "restores",
+        "kind": "Restore",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "schedules",
+        "kind": "Schedule",
+        "shortNames": null,
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "serverstatusrequests",
+        "kind": "ServerStatusRequest",
+        "shortNames": [
+          "ssr"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "velero.io",
+        "version": "v1",
+        "name": "volumesnapshotlocations",
+        "kind": "VolumeSnapshotLocation",
+        "shortNames": [
+          "vsl"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "vpcresources.k8s.aws",
+        "version": "v1beta1",
+        "name": "securitygrouppolicies",
+        "kind": "SecurityGroupPolicy",
+        "shortNames": [
+          "sgp"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      },
+      {
+        "group": "wgpolicyk8s.io",
+        "version": "v1alpha2",
+        "name": "policyreports",
+        "kind": "PolicyReport",
+        "shortNames": [
+          "polr"
+        ],
+        "namespaced": true,
+        "verbs": [
+          "delete",
+          "deletecollection",
+          "get",
+          "list",
+          "patch",
+          "create",
+          "update",
+          "watch"
+        ]
+      }
+    ],
+    "warning": "API discovery returned partial results: unable to retrieve the complete list of server APIs: cluster.loft.sh/v1: stale GroupVersion discovery: cluster.loft.sh/v1"
+  }
+}

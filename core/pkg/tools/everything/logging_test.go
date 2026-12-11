@@ -1,7 +1,6 @@
 package everything
 
 import (
-	
 	"testing"
 	"time"
 
@@ -20,11 +19,11 @@ func TestLoggingSuite(t *testing.T) {
 func (s *LoggingTestSuite) TestLoggingToggles() {
 	server := mcp.NewServer(&mcp.Implementation{}, &mcp.ServerOptions{})
 	s.Require().NotNil(server)
-	
+
 	BeginSimulatedLogging(server, "test-session")
 	time.Sleep(100 * time.Millisecond) // Let it run
 	StopSimulatedLogging("test-session")
-	
+
 	// Should be safe to call again
 	StopSimulatedLogging("test-session")
 }

@@ -1,12 +1,12 @@
 package everything
 
 import (
-"context"
-"encoding/json"
-"testing"
+	"context"
+	"encoding/json"
+	"testing"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
-"github.com/stretchr/testify/suite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
 )
 
 type SamplingTestSuite struct {
@@ -19,7 +19,7 @@ func (s *SamplingTestSuite) SetupTest() {
 		Name:    "mcp-everything",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{})
-	
+
 	registerTriggerSamplingRequestTool(s.server)
 }
 
@@ -27,7 +27,7 @@ func (s *SamplingTestSuite) TestGetSamplingTool_NoSession() {
 	args, _ := json.Marshal(map[string]any{"prompt": "test"})
 	req := &mcp.CallToolRequest{
 		Params: &mcp.CallToolParamsRaw{
-			Name: "trigger-sampling-request",
+			Name:      "trigger-sampling-request",
 			Arguments: args,
 		},
 		Session: nil,
@@ -35,7 +35,7 @@ func (s *SamplingTestSuite) TestGetSamplingTool_NoSession() {
 	res, err := handleTriggerSamplingRequest(context.Background(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
-	
+
 	textContent, ok := res.Content[0].(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "No active session")

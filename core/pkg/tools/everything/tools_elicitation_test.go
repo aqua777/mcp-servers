@@ -1,11 +1,11 @@
 package everything
 
 import (
-"context"
-"testing"
+	"context"
+	"testing"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
-"github.com/stretchr/testify/suite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
 )
 
 type ElicitationTestSuite struct {
@@ -18,7 +18,7 @@ func (s *ElicitationTestSuite) SetupTest() {
 		Name:    "mcp-everything",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{})
-	
+
 	registerTriggerElicitationRequestTool(s.server)
 }
 
@@ -32,7 +32,7 @@ func (s *ElicitationTestSuite) TestGetElicitationTool_NoSession() {
 	res, err := handleTriggerElicitationRequest(context.Background(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
-	
+
 	textContent, ok := res.Content[0].(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "No active session")

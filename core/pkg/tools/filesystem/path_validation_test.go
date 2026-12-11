@@ -11,11 +11,11 @@ func TestIsPathWithinAllowedDirectories(t *testing.T) {
 	usrDir := filepath.Clean("/usr")
 
 	tests := []struct {
-		name       string
-		path       string
-		allowed    []string
-		want       bool
-		wantErr    bool
+		name    string
+		path    string
+		allowed []string
+		want    bool
+		wantErr bool
 	}{
 		{
 			name:    "Empty path",
@@ -68,7 +68,7 @@ func TestIsPathWithinAllowedDirectories(t *testing.T) {
 		},
 		{
 			name:    "Partial prefix match (should fail)",
-			path:    tmpDir + "2", // e.g. /tmp2
+			path:    tmpDir + "2",     // e.g. /tmp2
 			allowed: []string{tmpDir}, // /tmp
 			want:    false,
 			wantErr: false,

@@ -248,7 +248,7 @@ func (suite *ManagerTestSuite) TestInvalidSave() {
 	// Using a read-only directory to force a save error
 	// But in modern linux this might be tricky, let's just make the filepath a directory
 	badManager, _ := NewKnowledgeGraphManager(suite.tempDir)
-	
+
 	err := badManager.saveGraph(&KnowledgeGraph{})
 	suite.Require().Error(err)
 }

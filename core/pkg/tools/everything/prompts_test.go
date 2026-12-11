@@ -37,10 +37,10 @@ func (s *PromptsTestSuite) TestSimplePrompt() {
 	s.Require().NotNil(res)
 	s.Require().Equal("Simple Prompt", res.Description)
 	s.Require().Len(res.Messages, 1)
-	
+
 	msg := res.Messages[0]
 	s.Require().Equal(mcp.Role("user"), msg.Role)
-	
+
 	textContent, ok := msg.Content.(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "simple prompt without arguments")
@@ -97,7 +97,7 @@ func (s *PromptsTestSuite) TestArgsPrompt_MissingState() {
 	res, err := handleArgsPrompt(context.Background(), req)
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
-	
+
 	textContent, ok := res.Messages[0].Content.(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Equal("Tell me about the weather in London.", textContent.Text)

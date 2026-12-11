@@ -1,10 +1,10 @@
 package everything
 
 import (
-"context"
-"fmt"
+	"context"
+	"fmt"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func registerGetRootsListTool(server *mcp.Server) {

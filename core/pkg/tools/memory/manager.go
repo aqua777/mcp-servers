@@ -32,10 +32,10 @@ func NewKnowledgeGraphManager(memoryFilePath string) (*KnowledgeGraphManager, er
 	// But in Go we'll just stick to what was given, or check if the old file exists.
 	dir := filepath.Dir(memoryFilePath)
 	base := filepath.Base(memoryFilePath)
-	
+
 	if base == "memory.jsonl" {
 		oldMemoryPath := filepath.Join(dir, "memory.json")
-		
+
 		// Check if old file exists and new file doesn't
 		if _, err := os.Stat(oldMemoryPath); err == nil {
 			if _, err := os.Stat(memoryFilePath); os.IsNotExist(err) {

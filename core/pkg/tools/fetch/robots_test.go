@@ -1,9 +1,9 @@
 package fetch
 
 import (
-	"fmt"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"

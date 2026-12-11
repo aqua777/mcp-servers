@@ -96,93 +96,60 @@ Example — show only Go source changes, excluding tests:
 
 ## Installation
 
+From the repository root (requires Go 1.24+):
+
 ```bash
-go install github.com/aqua777/mcp-servers/cmd/git-mcp@latest
+make install SERVERS=git-mcp                  # -> $HOME/.local/bin/git-mcp
+make install SERVERS=git-mcp BINDIR=/usr/local/bin SUDO=sudo   # custom location
+```
+
+`BINDIR` defaults to `$HOME/.local/bin`; it is created if missing and a hint is printed if it is not in your `PATH`. See the [top-level README](../../README.md#installation) for details.
+
+Alternatively, with the Go toolchain only: `go install github.com/aqua777/mcp-servers/cmd/git-mcp@latest` (installs into `$(go env GOBIN)` or `$(go env GOPATH)/bin`).
+
+### Uninstallation
+
+```bash
+make uninstall SERVERS=git-mcp                # use the same BINDIR/SUDO as for install
 ```
 
 ## Usage
 
 ```bash
-# Build
-go build -o /tmp/git-mcp ./cmd/git-mcp
-
-# Run (unrestricted — any repo path is accepted)
-/tmp/git-mcp
-
-# Run restricted to a specific repository
-/tmp/git-mcp --repository /path/to/my/repo
-
-# Run in AI mode (JSON output + structured errors)
-/tmp/git-mcp --ai-mode
-
-# Run with explicit JSON output
-/tmp/git-mcp --output json
-
-# Or via environment variables
-GIT_REPOSITORY=/path/to/my/repo GIT_AI_MODE=true /tmp/git-mcp
+git-mcp                                  # unrestricted: any repo_path is accepted
+git-mcp --repository /path/to/my/repo    # restricted to one repository
+git-mcp --ai-mode                        # JSON output + structured errors
+git-mcp --output json                    # default output format
+GIT_REPOSITORY=/path/to/my/repo GIT_AI_MODE=true git-mcp   # via environment
 ```
 
-## IDE Configuration
+Every tool takes a `repo_path`; with `--repository` set, paths outside that repository (after symlink resolution) are rejected. No system `git` binary is needed.
 
-Add to your `mcp_config.json` (Windsurf) or `claude_desktop_config.json` (Claude Desktop / Claude Code):
+## MCP client configuration
 
+Claude Code:
+```bash
+claude mcp add git -- git-mcp --ai-mode --repository /path/to/my/repo
+```
+
+`mcp_config.json` (Windsurf) / `claude_desktop_config.json` (Claude Desktop). GUI clients often do not inherit your shell `PATH`, so use the absolute path to the binary (e.g. `/Users/you/.local/bin/git-mcp`):
 ```json
 {
   "mcpServers": {
     "git": {
-      "command": "/tmp/git-mcp",
-      "args": []
-    }
-  }
-}
-```
-
-To restrict operations to a specific repository:
-
-```json
-{
-  "mcpServers": {
-    "git": {
-      "command": "/tmp/git-mcp",
-      "args": ["--repository", "/path/to/my/repo"]
-    }
-  }
-}
-```
-
-Or use the environment variable instead of a flag:
-
-```json
-{
-  "mcpServers": {
-    "git": {
-      "command": "/tmp/git-mcp",
-      "args": [],
-      "env": {
-        "GIT_REPOSITORY": "/path/to/my/repo"
-      }
-    }
-  }
-}
-```
-
-For AI-optimized output (recommended for LLM clients):
-
-```json
-{
-  "mcpServers": {
-    "git": {
-      "command": "/tmp/git-mcp",
+      "command": "git-mcp",
       "args": ["--ai-mode", "--repository", "/path/to/my/repo"]
     }
   }
 }
 ```
 
+Use `"args": []` for unrestricted access, or set `"env": {"GIT_REPOSITORY": "/path/to/my/repo"}` instead of the flag. `--ai-mode` is recommended for LLM clients.
+
 ## MCP Inspector
 
 ```bash
-npx @modelcontextprotocol/inspector /tmp/git-mcp
+npx @modelcontextprotocol/inspector git-mcp
 ```
 
 ## Examples

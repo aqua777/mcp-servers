@@ -1,10 +1,10 @@
 package everything
 
 import (
-"testing"
+	"testing"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
-"github.com/stretchr/testify/suite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/suite"
 )
 
 type GzipTestSuite struct {
@@ -17,7 +17,7 @@ func (s *GzipTestSuite) SetupTest() {
 		Name:    "mcp-everything",
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{})
-	
+
 	registerGZipFileAsResourceTool(s.server)
 }
 

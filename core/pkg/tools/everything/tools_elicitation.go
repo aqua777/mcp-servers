@@ -1,11 +1,11 @@
 package everything
 
 import (
-"context"
-"encoding/json"
-"fmt"
+	"context"
+	"encoding/json"
+	"fmt"
 
-"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func registerTriggerElicitationRequestTool(server *mcp.Server) {
@@ -67,7 +67,7 @@ func handleTriggerElicitationRequest(ctx context.Context, request *mcp.CallToolR
 	}
 
 	var content []mcp.Content
-	
+
 	switch res.Action {
 	case "accept":
 		content = append(content, &mcp.TextContent{Text: "✅ User provided the requested information!"})
@@ -80,7 +80,7 @@ func handleTriggerElicitationRequest(ctx context.Context, request *mcp.CallToolR
 	case "cancel":
 		content = append(content, &mcp.TextContent{Text: "⚠️ User cancelled the elicitation dialog."})
 	}
-	
+
 	b, _ := json.MarshalIndent(res, "", "  ")
 	content = append(content, &mcp.TextContent{Text: fmt.Sprintf("\nRaw result: %s", string(b))})
 

@@ -1,107 +1,67 @@
 # Go MCP Servers (Experimental)
 
-> ⚠️ Experimental ports of the reference MCP servers. APIs and transports may change; verify behavior against `docs/parity.md` before relying on them.
+> ⚠️ Experimental ports of the reference MCP servers. APIs and transports may change; verify behavior against [`docs/parity.md`](./docs/parity.md) before relying on them.
 
-## Goals
-- Provide Go-native equivalents of the reference servers (Everything, Filesystem, Fetch, Git, Memory, Sequential Thinking, Time).
-- Ship each server as a standalone binary (`cmd/<server>`) and an embeddable module with examples under `./examples/<server>`.
-- Track feature parity and gaps explicitly via `docs/parity.md`.
+## What's in this repo
+- Go-native equivalents of the reference MCP servers (Everything, Filesystem, Fetch, Git, Memory, Sequential Thinking, Time), plus a Go-original read-only Kubernetes server.
+- Each server ships as a standalone binary (`cmd/<server>`) and as an embeddable package with examples under [`examples/`](./examples).
+- Feature parity and known gaps are tracked in [`docs/parity.md`](./docs/parity.md).
 
-## Workspace Layout
-```
-./go.work                # Multi-module workspace for core + examples
-./core                   # Shared runtime, config, logging, registration helpers
-./cmd/<server>           # Individual server binaries (go.mod per server)
-./examples/<server>      # Embedding demos for each implemented server
-./docs/parity.md         # Parity matrix and limitations
-./Makefile               # Docker dev image + unit test wrapper
-```
+## Servers
 
-## Implementation Status
-
-### ✅ Implemented
-- **Everything** – stdio, SSE, and Streamable HTTP transports; demo tools/resources/prompts. See [`cmd/everything/README.md`](./cmd/everything/README.md).
-- **Fetch** – HTTP client with robots.txt enforcement, readability → markdown pipeline, proxy support. See [`cmd/fetch-mcp/README.md`](./cmd/fetch-mcp/README.md) and [`examples/fetch-mcp`](./examples/fetch-mcp).
-- **Filesystem** – Read/write/edit/search tools with sandboxing; includes ripgrep-inspired `grep` tool for content search (RE2 + PCRE2), dual text/JSON output, and `--ai-mode`. See [`cmd/fs-mcp/README.md`](./cmd/fs-mcp/README.md), [`docs/parity.md#📁-filesystem-server`](./docs/parity.md#📁-filesystem-server) and [`examples/fs-mcp`](./examples/fs-mcp).
-- **Memory** – JSONL-backed graph store with create/read/search/delete tools. See [`cmd/memory-mcp/README.md`](./cmd/memory-mcp/README.md) and [`examples/memory-mcp`](./examples/memory-mcp).
-- **Sequential Thinking** – In-memory thought history tools. See [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) and [`examples/sequentialthinking`](./examples/sequentialthinking).
-- **Git** – Pure-Go git tools (status, diff, add, commit, reset, log, branch, checkout, show) with optional repository path restriction and flag-injection protection. See [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) and [`examples/git-mcp`](./examples/git-mcp).
-- **Time** – Current time and timezone conversion tools. See [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) and [`examples/time-mcp`](./examples/time-mcp).
-
-## Current Status (high-level)
-- ✅ Workspace + shared runtime in `core`
-- ✅ Servers above implemented with docs + examples; parity tracked in `docs/parity.md`
-
-## Quick Start
-
-### Requirements
-- Go 1.24+
-- Vendored modules included (`go work vendor`).
-
-### Build any server
-```bash
-# From the golang directory; do not emit binaries into the repo
-go build -o /dev/null ./cmd/<server>
-```
-
-### Run examples
-```bash
-go run ./examples/<server>
-```
-
-### Run a specific server
-```bash
-go build -o /tmp/fetch-mcp ./cmd/fetch-mcp
-/tmp/fetch-mcp --ignore-robots-txt --proxy-url "http://proxy.example.com:8080"
-
-go build -o /tmp/fs-mcp ./cmd/fs-mcp
-/tmp/fs-mcp --allowed-directories ~/code/project --allowed-directories ~/notes
-/tmp/fs-mcp --ai-mode --allowed-directories ~/code/project  # JSON output + structured errors
-
-go build -o /tmp/memory-mcp ./cmd/memory-mcp
-/tmp/memory-mcp --memory-file-path /tmp/mcp-memory.jsonl
-
-DISABLE_THOUGHT_LOGGING=true go run ./cmd/sequentialthinking
-
-go build -o /tmp/time-mcp ./cmd/time-mcp
-/tmp/time-mcp
-
-go build -o /tmp/git-mcp ./cmd/git-mcp
-/tmp/git-mcp                              # unrestricted
-/tmp/git-mcp --repository /path/to/repo   # restricted to one repo
-
-go build -o /tmp/everything ./cmd/everything
-/tmp/everything sse   # or: stdio | streamableHttp
-```
-
-### Testing
-```bash
-# Local tests (match project conventions)
-go test -p=1 -count=1 -cover ./...
-
-# Or via Docker helper
-make dev-image
-make unit-tests
-```
-
-### MCP Inspector
-```bash
-npx @modelcontextprotocol/inspector ./<built-binary>
-```
-
-## Server Highlights & Docs
-
-| Server | Status | Primary Docs |
+| Server (binary) | Description | Docs |
 | --- | --- | --- |
-| Everything | ✅ Implemented | [`cmd/everything/README.md`](./cmd/everything/README.md) · [`docs/parity.md#🌐-everything-server`](./docs/parity.md#🌐-everything-server) |
-| Fetch | ✅ Implemented | [`cmd/fetch-mcp/README.md`](./cmd/fetch-mcp/README.md) · [`docs/parity.md#🌐-fetch-server`](./docs/parity.md#🌐-fetch-server) |
-| Filesystem | ✅ Implemented | [`cmd/fs-mcp/README.md`](./cmd/fs-mcp/README.md) · [`docs/parity.md#📁-filesystem-server`](./docs/parity.md#📁-filesystem-server) |
-| Memory | ✅ Implemented | [`cmd/memory-mcp/README.md`](./cmd/memory-mcp/README.md) · [`docs/parity.md#🧠-memory-server`](./docs/parity.md#🧠-memory-server) |
-| Sequential Thinking | ✅ Implemented | [`cmd/sequentialthinking/README.md`](./cmd/sequentialthinking/README.md) · [`docs/parity.md#🧠-sequential-thinking-server`](./docs/parity.md#🧠-sequential-thinking-server) |
-| Time | ✅ Implemented | [`cmd/time-mcp/README.md`](./cmd/time-mcp/README.md) · [`docs/parity.md#⏰-time-server`](./docs/parity.md#⏰-time-server) |
-| Git | ✅ Implemented | [`cmd/git-mcp/README.md`](./cmd/git-mcp/README.md) · [`docs/parity.md#🗂️-git-server`](./docs/parity.md#🗂️-git-server) |
+| `everything-mcp` | Demo tools/resources/prompts; stdio, SSE and Streamable HTTP transports | [README](./cmd/everything-mcp/README.md) · [parity](./docs/parity.md#🌐-everything-server) |
+| `fetch-mcp` | HTTP client with robots.txt enforcement, readability → markdown pipeline, proxy support | [README](./cmd/fetch-mcp/README.md) · [parity](./docs/parity.md#🌐-fetch-server) |
+| `fs-mcp` | Sandboxed read/write/edit/search tools, ripgrep-inspired `grep` (RE2 + PCRE2), text/JSON output, `--ai-mode` | [README](./cmd/fs-mcp/README.md) · [parity](./docs/parity.md#📁-filesystem-server) |
+| `memory-mcp` | JSONL-backed knowledge graph store with create/read/search/delete tools | [README](./cmd/memory-mcp/README.md) · [parity](./docs/parity.md#🧠-memory-server) |
+| `sequential-thinking-mcp` | In-memory thought history tools | [README](./cmd/sequential-thinking-mcp/README.md) · [parity](./docs/parity.md#🧠-sequential-thinking-server) |
+| `time-mcp` | Current time and timezone conversion | [README](./cmd/time-mcp/README.md) · [parity](./docs/parity.md#⏰-time-server) |
+| `git-mcp` | Pure-Go git tools (status, diff, add, commit, reset, log, branch, checkout, show) with optional repository restriction and flag-injection protection | [README](./cmd/git-mcp/README.md) · [parity](./docs/parity.md#🗂️-git-server) |
+| `k8s-mcp` | Read-only cluster inspection over stdio or Streamable HTTP using your kubeconfig; HTTP is loopback by default and needs a bearer token off-loopback | [README](./cmd/k8s-mcp/README.md) · [parity](./docs/parity.md#☸️-kubernetes-server) · [architecture](./docs/architecture/k8s-mcp.md) |
 
-## Contributing
-- Keep `docs/parity.md` updated when behavior diverges from upstream references.
-- Favor stdlib and minimal dependencies; vendor changes with `go work vendor`.
-- Follow project test conventions (`go test -p=1 -count=1 -cover ./...`), and document intentional gaps.
+All servers listed above are implemented, documented, and have embedding examples under [`examples/`](./examples).
+
+## Installation
+
+Requires Go 1.24+. Binaries are named after the subdirectories of `cmd/` (e.g. `git-mcp`, `sequential-thinking-mcp`), built in a temporary directory (never inside the repo) and copied to the install directory.
+
+```bash
+make list                                    # show available servers and the install directory
+
+make install                                 # all servers -> $HOME/.local/bin
+make install SERVERS="git-mcp time-mcp"     # only the selected servers (at least one required)
+make install BINDIR=/usr/local/bin SUDO=sudo # custom directory (SUDO only if it is not writable)
+```
+
+- `BINDIR` defaults to `$HOME/.local/bin`. It is created if missing, and a hint is printed if it is not in your `PATH`, for example:
+  ```bash
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # or ~/.bashrc
+  ```
+- `SERVERS` defaults to `all`; unknown names and an empty value are rejected.
+
+### Uninstallation
+
+```bash
+make uninstall                               # remove all installed servers
+make uninstall SERVERS=fetch-mcp             # remove only the selected servers
+```
+
+Use the same `BINDIR` (and `SUDO`) you installed with. Only `BINDIR/<server>` is removed, and servers that are not installed are reported and skipped.
+
+## Usage
+
+Servers speak MCP over stdio by default (`everything-mcp` and `k8s-mcp` also offer HTTP transports); register the installed binary in your MCP client, e.g. `claude mcp add time -- time-mcp`. Installation, configuration, the exact tools each server provides, and client/Inspector setup are documented per server:
+
+- [`everything-mcp`](./cmd/everything-mcp/README.md) – protocol test/demo server
+- [`fetch-mcp`](./cmd/fetch-mcp/README.md) – web page fetching as markdown
+- [`fs-mcp`](./cmd/fs-mcp/README.md) – sandboxed filesystem access
+- [`git-mcp`](./cmd/git-mcp/README.md) – Git repository tools
+- [`k8s-mcp`](./cmd/k8s-mcp/README.md) – read-only Kubernetes inspection
+- [`memory-mcp`](./cmd/memory-mcp/README.md) – knowledge-graph memory
+- [`sequential-thinking-mcp`](./cmd/sequential-thinking-mcp/README.md) – structured step-by-step reasoning
+- [`time-mcp`](./cmd/time-mcp/README.md) – current time and timezone conversion
+
+## Development
+
+Building from source, workspace layout, running examples, tests and contribution rules are in [`DEVELOPMENT.md`](./DEVELOPMENT.md).

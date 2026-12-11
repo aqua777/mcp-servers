@@ -286,7 +286,7 @@ func (s *ToolsTestSuite) TestGetStructuredContentTool_NewYork() {
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
 	s.Require().Len(res.Content, 1)
-	
+
 	textContent, ok := res.Content[0].(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "33")
@@ -304,7 +304,7 @@ func (s *ToolsTestSuite) TestGetStructuredContentTool_LosAngeles() {
 	s.Require().NoError(err)
 	s.Require().NotNil(res)
 	s.Require().Len(res.Content, 1)
-	
+
 	textContent, ok := res.Content[0].(*mcp.TextContent)
 	s.Require().True(ok)
 	s.Require().Contains(textContent.Text, "73")
