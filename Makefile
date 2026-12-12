@@ -10,6 +10,8 @@ DOCKER_RM = $(DOCKER) rmi
 DOCKER_RUN_ARGS = $(DOCKER_RUN_MODE) --rm -v $(PWD):$(WORKDIR) -w $(WORKDIR)
 DOCKER_FILE = .docker/Dev.dockerfile
 DOCKER_IMAGE = local/golang-mcp-servers-builder:dev
+
+TESTS := ./cmd/... ./core/... ./examples/...
  
 clear:
 	@($(DOCKER_RM) $(DOCKER_IMAGE) &>/dev/null || true); echo "Done."
@@ -17,8 +19,11 @@ clear:
 dev-image:
 	@$(DOCKER_BUILD) -f $(DOCKER_FILE) -t $(DOCKER_IMAGE) .
 
+dev-shell:
+	$(DOCKER_RUN) $(DOCKER_RUN_ARGS) $(DOCKER_IMAGE)
+
 unit-tests:
-	$(DOCKER_RUN) $(DOCKER_RUN_ARGS) $(DOCKER_IMAGE) go-tests -v -no-cache -p=1 ./...
+	$(DOCKER_RUN) $(DOCKER_RUN_ARGS) $(DOCKER_IMAGE) go-tests -v -no-cache -p=1 $(TESTS)
 
 build-in-directory:
 	@if [ -z "$(DIRECTORY)" ]; then \
