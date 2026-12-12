@@ -1,0 +1,105 @@
+containerStatuses:
+- containerID: id-init
+  image: busybox
+  name: init
+  ready: true
+  restartCount: 0
+  state:
+    terminated:
+      exitCode: 0
+- containerID: id-app
+  image: nginx:1.27
+  lastState:
+    terminated:
+      exitCode: 1
+  name: app
+  ready: true
+  restartCount: 2
+  state:
+    running:
+      startedAt: t
+events:
+- apiVersion: v1
+  count: 3
+  eventTime: null
+  firstTimestamp: null
+  involvedObject:
+    kind: Pod
+    name: web-1
+    namespace: prod
+    uid: uid-web-1
+  kind: Event
+  lastTimestamp: "2026-01-01T12:00:00Z"
+  message: msg e2
+  metadata:
+    name: e2
+    namespace: prod
+  reason: BackOff
+  reportingComponent: ""
+  reportingInstance: ""
+  source: {}
+  type: Warning
+- apiVersion: v1
+  count: 3
+  eventTime: null
+  firstTimestamp: null
+  involvedObject:
+    kind: Pod
+    name: web-1
+    namespace: prod
+    uid: uid-web-1
+  kind: Event
+  lastTimestamp: "2026-01-01T12:02:00Z"
+  message: msg e1
+  metadata:
+    name: e1
+    namespace: prod
+  reason: BackOff
+  reportingComponent: ""
+  reportingInstance: ""
+  source: {}
+  type: Warning
+object:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: web-1
+    namespace: prod
+    ownerReferences:
+    - apiVersion: apps/v1
+      controller: true
+      kind: ReplicaSet
+      name: web-abc
+      uid: rs-uid
+    uid: uid-web-1
+  spec:
+    containers:
+    - name: app
+  status:
+    containerStatuses:
+    - containerID: id-app
+      image: nginx:1.27
+      lastState:
+        terminated:
+          exitCode: 1
+      name: app
+      ready: true
+      restartCount: 2
+      state:
+        running:
+          startedAt: t
+    initContainerStatuses:
+    - containerID: id-init
+      image: busybox
+      name: init
+      ready: true
+      restartCount: 0
+      state:
+        terminated:
+          exitCode: 0
+ownerReferences:
+- apiVersion: apps/v1
+  controller: true
+  kind: ReplicaSet
+  name: web-abc
+  uid: rs-uid

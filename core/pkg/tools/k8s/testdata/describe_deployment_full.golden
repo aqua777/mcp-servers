@@ -1,0 +1,302 @@
+events: []
+object:
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    annotations:
+      deployment.kubernetes.io/revision: "7"
+      owner: platform
+    name: stargate-dev
+    namespace: prod
+    uid: uid-stargate-dev
+  spec:
+    replicas: 3
+    selector:
+      matchLabels:
+        app: stargate
+    strategy:
+      rollingUpdate:
+        maxSurge: 25%
+        maxUnavailable: 25%
+      type: RollingUpdate
+    template:
+      metadata:
+        annotations:
+          example.com/note-00: value-00
+          example.com/note-01: value-01
+          example.com/note-02: value-02
+          example.com/note-03: value-03
+          example.com/note-04: value-04
+          example.com/note-05: value-05
+          example.com/note-06: value-06
+          example.com/note-07: value-07
+          example.com/note-08: value-08
+          example.com/note-09: value-09
+          example.com/note-10: value-10
+          example.com/note-11: value-11
+          example.com/note-12: value-12
+          example.com/note-13: value-13
+          example.com/note-14: value-14
+          example.com/note-15: value-15
+          example.com/note-16: value-16
+          example.com/note-17: value-17
+          example.com/note-18: value-18
+          example.com/note-19: value-19
+          example.com/note-20: value-20
+          example.com/note-21: value-21
+          example.com/note-22: value-22
+          example.com/note-23: value-23
+          example.com/note-24: value-24
+          example.com/note-25: value-25
+          example.com/note-26: value-26
+          example.com/note-27: value-27
+          example.com/note-28: value-28
+          example.com/note-29: value-29
+        labels:
+          app: stargate
+          tier: backend
+      spec:
+        containers:
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c0.yaml
+          image: registry.example.com/c0:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c0
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c1.yaml
+          image: registry.example.com/c1:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c1
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c2.yaml
+          image: registry.example.com/c2:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c2
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c3.yaml
+          image: registry.example.com/c3:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c3
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c4.yaml
+          image: registry.example.com/c4:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c4
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c5.yaml
+          image: registry.example.com/c5:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c5
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        - args:
+          - --listen=:8080
+          - --log-level=info
+          - --config=/etc/c6.yaml
+          image: registry.example.com/c6:1.0
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          name: c6
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 8080
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+        volumes:
+        - configMap:
+            name: cm0
+          name: vol0
+        - configMap:
+            name: cm1
+          name: vol1
+        - configMap:
+            name: cm2
+          name: vol2
+        - configMap:
+            name: cm3
+          name: vol3
+        - configMap:
+            name: cm4
+          name: vol4
+        - configMap:
+            name: cm5
+          name: vol5
+        - configMap:
+            name: cm6
+          name: vol6
+        - configMap:
+            name: cm7
+          name: vol7
+  status:
+    availableReplicas: 3
+    conditions:
+    - message: Deployment has minimum availability.
+      reason: MinimumReplicasAvailable
+      status: "True"
+      type: Available
+    - message: ReplicaSet "stargate-dev-abc" has successfully progressed.
+      reason: NewReplicaSetAvailable
+      status: "True"
+      type: Progressing
+    observedGeneration: 7
+    readyReplicas: 3
+    replicas: 3
+    updatedReplicas: 3

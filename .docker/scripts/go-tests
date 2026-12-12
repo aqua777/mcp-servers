@@ -1,37 +1,69 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# Run Go unit tests, optionally excluding packages and producing coverage reports.
+#
+# Usage: go-tests [options] [go test flags] [packages]
+#
+#   -no-cache          Pass -count=1 to go test (disable test result caching)
+#   -cover             Collect coverage and generate reports in ${WORKDIR}/.coverage
+#   -t, -test <pkg>    Package pattern to test (default: ./...)
+#   -e, -exclude <re>  Exclude packages whose import path matches the regex (repeatable)
+#   -h, -help          Show this help
+#
+# Positional arguments that start with '.' or '/' or end with '...' are treated as
+# packages; everything else is passed through to go test.
 
-if [ -z "${WORKDIR}" ]; then
-    WORKDIR=$(pwd)
-fi
+set -o pipefail
+
+usage() {
+    sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+    echo "go-tests: $*" >&2
+    exit 2
+}
+
+WORKDIR="${WORKDIR:-$(pwd)}"
 
 EXIT_CODE=0
 DO_COVERAGE=0
 GO_TEST_ARGS=()
-COVERAGE_OUT=$(mktemp /tmp/coverage.XXXXXX)
+GO_TEST_PKGS=()
+GO_EXCLUDE_PKGS=()
 
-until [ -z "$1" ]; do
-    case $1 in
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|-help|--help)
+            usage
+            exit 0
+            ;;
+
         -no-cache)
             GO_TEST_ARGS+=("-count=1")
             shift
             ;;
 
         -cover)
-            shift
             DO_COVERAGE=1
+            shift
+            ;;
 
-            COVERAGE=".coverage"
-            COVERAGE_DIR=${WORKDIR}/${COVERAGE}
-            COVERAGE_TEMP=${COVERAGE_DIR}/profile.tmp
-            COVERAGE_PROFILE=${COVERAGE_DIR}/profile.out
-            COVERAGE_OUT=${COVERAGE_DIR}/tests.out
-            COVERAGE_COBERTURA=${COVERAGE_DIR}/cobertura.xml
+        -t|-test)
+            [ $# -ge 2 ] || die "$1 requires a value"
+            GO_TEST_PKGS+=("$2")
+            shift 2
+            ;;
 
-            mkdir -p ${COVERAGE_DIR}
-            rm -f ${COVERAGE_DIR}/* > /dev/null || true
+        -e|-exclude)
+            [ $# -ge 2 ] || die "$1 requires a value"
+            GO_EXCLUDE_PKGS+=("$2")
+            shift 2
+            ;;
 
-            GO_TEST_ARGS+=("-covermode=count")
-            GO_TEST_ARGS+=("-coverprofile=${COVERAGE_TEMP}")
+        .*|/*|*...)
+            GO_TEST_PKGS+=("$1")
+            shift
             ;;
 
         *)
@@ -41,32 +73,82 @@ until [ -z "$1" ]; do
     esac
 done
 
-echo "--- BEGINNING OF UNIT TESTS ---"
-echo "go test: ${GO_TEST_ARGS[@]}"
+# Output file for test results: persistent when covering, temporary otherwise.
+if [ "${DO_COVERAGE}" -eq 1 ]; then
+    for tool in gocov gocov-html go-junit-report gocover-cobertura; do
+        command -v "${tool}" > /dev/null 2>&1 || die "required coverage tool not found: ${tool}"
+    done
 
-set -o pipefail
-go test ${GO_TEST_ARGS[@]} 2>&1 | tee ${COVERAGE_OUT}
+    COVERAGE_DIR="${WORKDIR}/.coverage"
+    COVERAGE_TEMP="${COVERAGE_DIR}/profile.tmp"
+    COVERAGE_PROFILE="${COVERAGE_DIR}/profile.out"
+    COVERAGE_OUT="${COVERAGE_DIR}/tests.out"
+    COVERAGE_COBERTURA="${COVERAGE_DIR}/cobertura.xml"
+
+    mkdir -p "${COVERAGE_DIR}"
+    rm -f "${COVERAGE_DIR:?}"/* > /dev/null 2>&1 || true
+
+    GO_TEST_ARGS+=("-covermode=count")
+    GO_TEST_ARGS+=("-coverprofile=${COVERAGE_TEMP}")
+else
+    COVERAGE_OUT=$(mktemp "${TMPDIR:-/tmp}/coverage.XXXXXX")
+    trap 'rm -f "${COVERAGE_OUT}"' EXIT
+fi
+
+if [ ${#GO_TEST_PKGS[@]} -eq 0 ]; then GO_TEST_PKGS=('./...'); fi
+
+if [ ${#GO_EXCLUDE_PKGS[@]} -gt 0 ]; then
+    GREP_LIST=()
+    for pkg in "${GO_EXCLUDE_PKGS[@]}"; do GREP_LIST+=(-e "${pkg}"); done
+    GO_SELECTED_PKGS=()
+    while IFS= read -r p; do
+        GO_SELECTED_PKGS+=("$p")
+    done < <(go list "${GO_TEST_PKGS[@]}" | grep -v "${GREP_LIST[@]}")
+    if [ ${#GO_SELECTED_PKGS[@]} -eq 0 ]; then
+        die "no packages left after exclusions"
+    fi
+    GO_TEST_PKGS=("${GO_SELECTED_PKGS[@]}")
+fi
+
+echo "--- BEGINNING OF UNIT TESTS ---"
+echo "go test: ${GO_TEST_ARGS[*]} ${GO_TEST_PKGS[*]}"
+
+go test "${GO_TEST_ARGS[@]}" "${GO_TEST_PKGS[@]}" 2>&1 | tee "${COVERAGE_OUT}"
 EXIT_CODE=$?
-if [ $EXIT_CODE -eq 0 ]; then
+if [ "${EXIT_CODE}" -eq 0 ]; then
     echo "go test: OK"
 else
     echo "go test: FAILED"
     echo "--- FAILED TESTS ---"
-    cat ${COVERAGE_OUT} | grep -e '\-\-\- FAIL:' -e 'build failed'
+    grep -e '--- FAIL:' -e '^FAIL' -e '^panic:' -e 'build failed' "${COVERAGE_OUT}"
     echo "--------------------"
 fi
-set +o pipefail
 
-if [ $EXIT_CODE -eq 0 ] && [ $DO_COVERAGE -eq 1 ]; then
-    cat ${COVERAGE_TEMP} | egrep -v "(mocks|test|\\.pb\\.go)" > ${COVERAGE_PROFILE}
-    go tool cover -html=${COVERAGE_PROFILE} -o ${COVERAGE_DIR}/go-tool-cover.html
-    gocov convert ${COVERAGE_PROFILE} | gocov-html | sed "s/#eee/lightgreen/g" > ${COVERAGE_DIR}/gocov.html
-    cat ${COVERAGE_OUT} | go-junit-report > ${COVERAGE_DIR}/junit.xml
-    gocover-cobertura < ${COVERAGE_PROFILE} > ${COVERAGE_COBERTURA}
-    echo Total coverage $(cat ${COVERAGE_DIR}/gocov.html | grep 'id="totalcov"' | awk -F '>' '{print $2}' | awk -F '<' '{print $1}')
+if [ "${EXIT_CODE}" -eq 0 ] && [ "${DO_COVERAGE}" -eq 1 ]; then
+    cover_step() {
+        local desc="$1"
+        shift
+        if ! "$@"; then
+            echo "go test: coverage step failed: ${desc}"
+            EXIT_CODE=1
+        fi
+    }
+
+    grep -Ev '(/mocks/|_test\.go|\.pb\.go)' "${COVERAGE_TEMP}" > "${COVERAGE_PROFILE}"
+    cover_step "go tool cover" \
+        go tool cover -html="${COVERAGE_PROFILE}" -o "${COVERAGE_DIR}/go-tool-cover.html"
+    cover_step "gocov-html" \
+        bash -c 'set -o pipefail; gocov convert "$1" | gocov-html | sed "s/#eee/lightgreen/g" > "$2"' \
+        _ "${COVERAGE_PROFILE}" "${COVERAGE_DIR}/gocov.html"
+    cover_step "go-junit-report" \
+        bash -c 'go-junit-report < "$1" > "$2"' _ "${COVERAGE_OUT}" "${COVERAGE_DIR}/junit.xml"
+    cover_step "gocover-cobertura" \
+        bash -c 'gocover-cobertura < "$1" > "$2"' _ "${COVERAGE_PROFILE}" "${COVERAGE_COBERTURA}"
+
+    echo "Total coverage $(grep 'id="totalcov"' "${COVERAGE_DIR}/gocov.html" | awk -F '>' '{print $2}' | awk -F '<' '{print $1}')"
 else
     echo "go test: coverage reports skipped"
 fi
 echo "--- END OF UNIT TESTS ---"
 
-exit $EXIT_CODE
+exit "${EXIT_CODE}"

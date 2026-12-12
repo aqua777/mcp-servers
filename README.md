@@ -18,7 +18,7 @@
 | `sequential-thinking-mcp` | In-memory thought history tools | [README](./cmd/sequential-thinking-mcp/README.md) · [parity](./docs/parity.md#🧠-sequential-thinking-server) |
 | `time-mcp` | Current time and timezone conversion | [README](./cmd/time-mcp/README.md) · [parity](./docs/parity.md#⏰-time-server) |
 | `git-mcp` | Pure-Go git tools (status, diff, add, commit, reset, log, branch, checkout, show) with optional repository restriction and flag-injection protection | [README](./cmd/git-mcp/README.md) · [parity](./docs/parity.md#🗂️-git-server) |
-| `k8s-mcp` | Read-only cluster inspection over stdio or Streamable HTTP using your kubeconfig; HTTP is loopback by default and needs a bearer token off-loopback | [README](./cmd/k8s-mcp/README.md) · [parity](./docs/parity.md#☸️-kubernetes-server) · [architecture](./docs/architecture/k8s-mcp.md) |
+| `k8s-mcp` | Read-only cluster inspection using your kubeconfig; Streamable HTTP at `/mcp`, loopback by default | [README](./cmd/k8s-mcp/README.md) · [parity](./docs/parity.md#☸️-kubernetes-server) · [architecture](./docs/architecture/k8s-mcp.md) |
 
 All servers listed above are implemented, documented, and have embedding examples under [`examples/`](./examples).
 
@@ -51,7 +51,7 @@ Use the same `BINDIR` (and `SUDO`) you installed with. Only `BINDIR/<server>` is
 
 ## Usage
 
-Servers speak MCP over stdio by default (`everything-mcp` and `k8s-mcp` also offer HTTP transports); register the installed binary in your MCP client, e.g. `claude mcp add time -- time-mcp`. Installation, configuration, the exact tools each server provides, and client/Inspector setup are documented per server:
+Servers speak MCP over stdio by default (`everything-mcp` also offers HTTP transports; `k8s-mcp` is HTTP-only); register the installed binary in your MCP client, e.g. `claude mcp add time -- time-mcp`. Installation, configuration, the exact tools each server provides, and client/Inspector setup are documented per server:
 
 - [`everything-mcp`](./cmd/everything-mcp/README.md) – protocol test/demo server
 - [`fetch-mcp`](./cmd/fetch-mcp/README.md) – web page fetching as markdown

@@ -1,0 +1,6 @@
+object:
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: stargate-dev
+    namespace: prod
