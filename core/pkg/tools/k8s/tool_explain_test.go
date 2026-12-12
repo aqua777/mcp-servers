@@ -61,6 +61,59 @@ func (s *explainSuite) TestNestedPathObject() {
 	s.Equal(map[string]any{"rollingUpdate": "object", "type": "string"}, doc["fields"])
 }
 
+func (s *explainSuite) TestIntOrStringBuiltIn() {
+	path := "spec.strategy.rollingUpdate"
+	doc, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: path})
+	s.Require().NoError(err)
+	s.Equal("object", doc["type"])
+	s.Equal(map[string]any{"maxSurge": "int-or-string", "maxUnavailable": "int-or-string"}, doc["fields"])
+
+	doc, err = s.explain(s.cluster(), ExplainInput{Verbosity: "standard", Resource: "deployments", FieldPath: path})
+	s.Require().NoError(err)
+	surge := doc["fields"].(map[string]any)["maxSurge"].(map[string]any)
+	s.Equal("int-or-string", surge["type"])
+	s.Equal("The maximum number of pods above the desired number.", surge["description"])
+
+	doc, err = s.explain(s.cluster(), ExplainInput{Verbosity: "full", Resource: "deployments", FieldPath: path})
+	s.Require().NoError(err)
+	for _, name := range []string{"maxSurge", "maxUnavailable"} {
+		field := doc["fields"].(map[string]any)[name].(map[string]any)
+		s.Equal("int-or-string", field["type"], name)
+		s.NotContains(field, "fields", name)
+	}
+
+	doc, err = s.explain(s.cluster(), ExplainInput{Verbosity: "standard", Resource: "deployments", FieldPath: path + ".maxSurge"})
+	s.Require().NoError(err)
+	s.Equal("int-or-string", doc["type"])
+}
+
+func (s *explainSuite) TestIntOrStringCRDAndContainers() {
+	const properties = `{
+	 "port": {"x-kubernetes-int-or-string": true, "anyOf": [{"type": "integer"}, {"type": "string"}]},
+	 "ports": {"type": "array", "items": {"x-kubernetes-int-or-string": true, "anyOf": [{"type": "integer"}, {"type": "string"}]}},
+	 "byName": {"type": "object", "additionalProperties": {"format": "int-or-string", "oneOf": [{"type": "integer"}, {"type": "string"}]}},
+	 "declared": {"type": "string", "format": "int-or-string"},
+	 "notSet": {"type": "string", "x-kubernetes-int-or-string": false},
+	 "count": {"type": "integer"}, "name": {"type": "string"}, "obj": {"type": "object"}, "free": {}
+	}`
+	for _, v := range []string{"minimal", "standard", "full"} {
+		doc, err := s.explainDoc(properties, ExplainInput{Verbosity: v})
+		s.Require().NoError(err, v)
+		types := map[string]any{}
+		for name, f := range doc["fields"].(map[string]any) {
+			if m, ok := f.(map[string]any); ok {
+				f = m["type"]
+			}
+			types[name] = f
+		}
+		s.Equal(map[string]any{
+			"port": "int-or-string", "ports": "[]int-or-string", "byName": "map[string]int-or-string",
+			"declared": "int-or-string", "notSet": "string",
+			"count": "integer", "name": "string", "obj": "object", "free": "object",
+		}, types, v)
+	}
+}
+
 func (s *explainSuite) TestNestedPathArray() {
 	doc, err := s.explain(s.cluster(), ExplainInput{Verbosity: "standard", Resource: "deployments", FieldPath: "spec.template.spec.containers"})
 	s.Require().NoError(err)

@@ -33,9 +33,22 @@ const deploymentDoc = `{
    "description": "Strategy type.",
    "type": "object",
    "properties": {
-    "rollingUpdate": {"type": "object", "description": "Rolling update config."},
+    "rollingUpdate": {"allOf": [{"$ref": "#/components/schemas/io.k8s.api.apps.v1.RollingUpdateDeployment"}], "description": "Rolling update config."},
     "type": {"type": "string", "description": "Type of deployment."}
    }
+  },
+  "io.k8s.api.apps.v1.RollingUpdateDeployment": {
+   "description": "Spec to control the desired behavior of rolling update.",
+   "type": "object",
+   "properties": {
+    "maxSurge": {"allOf": [{"$ref": "#/components/schemas/io.k8s.apimachinery.pkg.util.intstr.IntOrString"}], "description": "The maximum number of pods above the desired number."},
+    "maxUnavailable": {"$ref": "#/components/schemas/io.k8s.apimachinery.pkg.util.intstr.IntOrString"}
+   }
+  },
+  "io.k8s.apimachinery.pkg.util.intstr.IntOrString": {
+   "description": "IntOrString is a type that can hold an int32 or a string.",
+   "format": "int-or-string",
+   "oneOf": [{"type": "integer"}, {"type": "string"}]
   },
   "io.k8s.api.core.v1.PodTemplateSpec": {
    "type": "object",

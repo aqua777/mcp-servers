@@ -43,7 +43,9 @@ type apiResourceRow struct {
 //
 // SHORTNAMES, VERBS and CATEGORIES are comma-joined. Partial discovery
 // failure (discovery.ErrGroupDiscoveryFailed) returns the rows from healthy
-// groups plus a warning block naming the failed group/versions.
+// groups plus a warning block naming the failed group/versions. When apiGroup
+// is set and no row is left, a second warning block (apiGroupEmptyWarning)
+// follows the discovery one.
 //
 // Raises:
 //
@@ -68,6 +70,9 @@ func (s *server) handleAPIResources(_ context.Context, _ *mcp.CallToolRequest, i
 	}
 	rows := apiResourceRows(lists)
 	rows = filterAPIResources(rows, in)
+	if w := apiGroupEmptyWarning(in.APIGroup, len(rows)); w != "" {
+		warnings = append(warnings, w)
+	}
 	out, err := apiResourcesTSV(rows, v).Render()
 	if err != nil {
 		return nil, nil, err
@@ -83,6 +88,21 @@ func validateVerbs(verbs []string) error {
 		}
 	}
 	return nil
+}
+
+// apiGroupEmptyWarning returns the warning for a call whose apiGroup filter
+// left no row (matched is the row count after all filters), or "" when
+// apiGroup is empty or matched > 0. For the core group it also explains that
+// the group cannot be selected and that omitting apiGroup lists it.
+func apiGroupEmptyWarning(apiGroup string, matched int) string {
+	if apiGroup == "" || matched > 0 {
+		return ""
+	}
+	msg := fmt.Sprintf("no resource matched apiGroup %q", apiGroup)
+	if apiGroup == "core" {
+		msg += ": the core group cannot be selected by apiGroup; omit apiGroup to list it"
+	}
+	return msg
 }
 
 // discoveryWarning describes the failed group/versions of a partial discovery

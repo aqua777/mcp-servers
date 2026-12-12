@@ -308,12 +308,34 @@ func (d schemaDoc) navigate(root map[string]any, kind string, segments []string)
 	return cur, nil
 }
 
+// intOrStringType is the type name explain reports for a schema that accepts
+// an integer or a string.
+const intOrStringType = "int-or-string"
+
+// isIntOrString reports whether a dereferenced schema is int-or-string: it
+// has "x-kubernetes-int-or-string" set to true or "format" equal to
+// "int-or-string".
+func isIntOrString(resolved map[string]any) bool {
+	return resolved["x-kubernetes-int-or-string"] == true || resolved["format"] == intOrStringType
+}
+
 // typeName renders the type of a schema: scalars by name, "[]T" for arrays,
-// "map[string]T" for maps and "object" for structured or untyped schemas.
+// "map[string]T" for maps, "int-or-string" for a schema that accepts an
+// integer or a string, and "object" for structured or untyped schemas.
+//
+// An int-or-string schema is detected before the "type" lookup, so it wins over
+// a declared type, and array and map elements follow the same rule.
+//
+// Raises:
+//
+//	error: a $ref in node cannot be resolved
 func (d schemaDoc) typeName(node map[string]any) (string, error) {
 	resolved, _, err := d.deref(node)
 	if err != nil {
 		return "", err
+	}
+	if isIntOrString(resolved) {
+		return intOrStringType, nil
 	}
 	if elem := containerElem(resolved); elem != nil {
 		inner, err := d.typeName(elem)

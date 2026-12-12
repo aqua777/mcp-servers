@@ -162,7 +162,7 @@ var descriptionPhrases = map[string][]string{
 	ToolLogs:        {"at most 1 MiB", "container is required", "empty result carries a warning", "not redacted"},
 	ToolTop:         {"Mi/Gi", "CPU% and MEMORY%", "cpu (default", "at most 100 pods", "limit", "truncation warning"},
 	ToolExplain:     {"OpenAPI v3", "1.27", "depth 10"},
-	ToolAPIResource: {"core group is listed only when apiGroup is omitted"},
+	ToolAPIResource: {"NAME, SHORTNAMES, APIVERSION, NAMESPACED, KIND", "adds VERBS and CATEGORIES", "verbs filter works at every verbosity", "core group is listed only when apiGroup is omitted", "discovery failed for some groups"},
 	ToolAPIVersions: {"TSV"},
 }
 
@@ -499,6 +499,12 @@ func (s *serverSuite) TestDescriptionPhrases() {
 	s.Equal(sortedToolNames(), sortedKeys(descriptionPhrases))
 	for tool := range descriptionPhrases {
 		s.Empty(missingPhrases(tool, listed[tool].description), tool)
+	}
+	prev := -1
+	for _, p := range descriptionPhrases[ToolAPIResource] {
+		i := strings.Index(listed[ToolAPIResource].description, p)
+		s.Greater(i, prev, "api_resources phrase out of order: %q", p)
+		prev = i
 	}
 	s.Equal([]string{"TSV"}, missingPhrases(ToolAPIVersions, "no format"), "a missing phrase is reported")
 }

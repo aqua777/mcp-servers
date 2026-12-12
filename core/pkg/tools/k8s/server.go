@@ -103,7 +103,7 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}, s.handleExplain)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolAPIResource,
-		Description: "List the API resources served by the cluster (kubectl api-resources) as TSV, with optional apiGroup, namespaced and verbs filters; subresources are excluded and the core group is listed only when apiGroup is omitted.",
+		Description: "List the API resources served by the cluster (kubectl api-resources) as TSV, with optional apiGroup, namespaced and verbs filters. Columns: minimal NAME; standard NAME, SHORTNAMES, APIVERSION, NAMESPACED, KIND; full adds VERBS and CATEGORIES. The verbs filter works at every verbosity. Subresources are excluded and the core group is listed only when apiGroup is omitted. When some groups fail discovery the rest are returned with a \"# warning: discovery failed for some groups\" block, so a missing resource can mean a failed group.",
 	}, s.handleAPIResources)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolAPIVersions,

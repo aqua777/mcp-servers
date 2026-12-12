@@ -29,6 +29,22 @@ func (s *apiResourcesSuite) text(in APIResourcesInput) string {
 	return resultText(s.T(), res, 0)
 }
 
+// blocks returns every content block of a successful call on the default fixture.
+func (s *apiResourcesSuite) blocks(in APIResourcesInput) []string {
+	return s.blocksOn(newResourcesDiscovery(resourceFixture(), nil), in)
+}
+
+// blocksOn returns every content block of a successful call on d.
+func (s *apiResourcesSuite) blocksOn(d *resourcesDiscovery, in APIResourcesInput) []string {
+	res, err := s.call(d, in)
+	s.Require().NoError(err)
+	out := make([]string, len(res.Content))
+	for i := range res.Content {
+		out[i] = resultText(s.T(), res, i)
+	}
+	return out
+}
+
 func (s *apiResourcesSuite) TestMinimalSortedByGroupThenName() {
 	s.Equal("NAME\nnodes\npods\ndeployments\nwidgets\n", s.text(APIResourcesInput{Verbosity: "minimal"}))
 }
@@ -57,7 +73,7 @@ func (s *apiResourcesSuite) TestSubresourcesExcluded() {
 
 func (s *apiResourcesSuite) TestAPIGroupFilter() {
 	s.Equal("NAME\ndeployments\n", s.text(APIResourcesInput{Verbosity: "minimal", APIGroup: "apps"}))
-	s.Equal("NAME\n", s.text(APIResourcesInput{Verbosity: "minimal", APIGroup: "nope"}))
+	s.Equal("NAME\n", s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "nope"})[0])
 }
 
 func (s *apiResourcesSuite) TestNamespacedFilter() {
@@ -91,6 +107,51 @@ func (s *apiResourcesSuite) TestPartialFailureWarns() {
 	s.True(strings.HasPrefix(warn, warningPrefix))
 	s.Contains(warn, "metrics.k8s.io/v1beta1")
 	s.Contains(warn, "unavailable")
+}
+
+func (s *apiResourcesSuite) TestEmptyCoreGroupWarns() {
+	b := s.blocks(APIResourcesInput{Verbosity: "standard", APIGroup: "core"})
+	s.Require().Len(b, 2)
+	s.Equal("NAME\tSHORTNAMES\tAPIVERSION\tNAMESPACED\tKIND\n", b[0])
+	s.True(strings.HasPrefix(b[1], warningPrefix))
+	s.Contains(b[1], "core group cannot be selected")
+}
+
+func (s *apiResourcesSuite) TestEmptyUnknownGroupWarns() {
+	b := s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "nosuch"})
+	s.Require().Len(b, 2)
+	s.True(strings.HasPrefix(b[1], warningPrefix))
+	s.Contains(b[1], "nosuch")
+	s.NotContains(b[1], "core")
+}
+
+func (s *apiResourcesSuite) TestMatchedGroupHasNoWarning() {
+	b := s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "apps"})
+	s.Len(b, 1)
+}
+
+func (s *apiResourcesSuite) TestEmptyFiltersWithoutGroupHaveNoWarning() {
+	b := s.blocks(APIResourcesInput{Verbosity: "minimal", Verbs: []string{"frobnicate"}})
+	s.Equal([]string{"NAME\n"}, b)
+}
+
+func (s *apiResourcesSuite) TestDiscoveryWarningPrecedesEmptyGroupWarning() {
+	gdf := &discovery.ErrGroupDiscoveryFailed{Groups: map[schema.GroupVersion]error{
+		{Group: "metrics.k8s.io", Version: "v1beta1"}: errors.New("unavailable"),
+	}}
+	b := s.blocksOn(newResourcesDiscovery(resourceFixture(), gdf), APIResourcesInput{Verbosity: "minimal", APIGroup: "core"})
+	s.Require().Len(b, 3)
+	s.Contains(b[1], "discovery failed for some groups")
+	s.Contains(b[2], "core group cannot be selected")
+}
+
+func (s *apiResourcesSuite) TestAPIGroupEmptyWarningValues() {
+	s.Equal("", apiGroupEmptyWarning("", 0))
+	s.Equal("", apiGroupEmptyWarning("apps", 2))
+	apps := apiGroupEmptyWarning("apps", 0)
+	s.Contains(apps, "no resource matched")
+	s.NotContains(apps, "core group")
+	s.Contains(apiGroupEmptyWarning("core", 0), "core group cannot be selected")
 }
 
 func (s *apiResourcesSuite) TestTotalFailure() {
@@ -161,6 +222,14 @@ func apiResourcesPropertyCases() []propertyCase {
 			s.Equal("NAME\ndeployments\n", rows(s, APIResourcesInput{APIGroup: "apps"}))
 			s.NotContains(rows(s, APIResourcesInput{APIGroup: "apps"}), "pods")
 			s.Contains(rows(s, APIResourcesInput{}), "pods")
+		}),
+		effectCaseOf(ToolAPIResource, "apiGroup", "empty group result adds a warning block (core explains itself)", func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			core := s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "core"})
+			s.Require().Len(core, 2)
+			s.Contains(core[1], "core group cannot be selected")
+			s.Len(s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "nosuch"}), 2)
+			s.Len(s.blocks(APIResourcesInput{Verbosity: "minimal", APIGroup: "apps"}), 1)
 		}),
 		effectCaseOf(ToolAPIResource, "namespaced", "true, false and unset give three row sets", func(t *testing.T) {
 			s := suiteFor(t, &apiResourcesSuite{})
