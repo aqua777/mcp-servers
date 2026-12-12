@@ -27,7 +27,8 @@ func (s *demoSummaryPhase1Suite) TestSummaryHeaderAndDegradation() {
 	s.Require().Len(res.Content, 1)
 	out := resultText(s.T(), res, 0)
 	fmt.Printf("describe deployments stargate-dev standard (summary block):\n%s\n", out[strings.Index(out, "summary:"):])
-	s.Contains(out, "summary:\n- Ready: 3/3\n- Up-to-date: \"3\"\n- Available: \"3\"\n- Age: 41d\n- Containers: app,sidecar\n")
+	s.Contains(out, "summary:\n- Ready: 3/3\n- Up-to-date: \"3\"\n- Available: \"3\"\n- Age: 41d\n- Containers: app,sidecar,worker\n")
+	s.Contains(out, "- Images: nginx:1.27,envoy:v1.30\n")
 	s.Contains(out, "- Selector: app=web\n")
 
 	cluster = newGetCluster(&fakeTableClient{err: ErrTableUnsupported}, deployment7Fixture())

@@ -24,4 +24,12 @@ var (
 	// warning block; it is never returned to the tool caller. Context
 	// cancellation and deadline errors are never wrapped with it.
 	ErrSummaryUnavailable = errors.New("summary unavailable")
+
+	// ErrAllocatableUnavailable marks a failure to read node status.allocatable
+	// for top percentages: the node list or get returned an API error (Forbidden,
+	// NotFound, server errors). handleTop converts it into a warning block and
+	// leaves the percentage cells empty; it is never returned to the tool caller.
+	// Context cancellation and deadline errors, and unparsable quantities, are
+	// never wrapped with it and still fail the call.
+	ErrAllocatableUnavailable = errors.New("node allocatable unavailable")
 )

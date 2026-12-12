@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/openapi"
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/yaml"
 )
 
 // Coverage exceptions (statements the tests cannot reach, per project policy):
@@ -547,12 +548,13 @@ func newLogsCore(source logSource, pods ...runtime.Object) *logsCore {
 }
 
 // deploymentTable builds the Deployment Table of kubectl get -o wide: Name to
-// Age at Priority 0, Containers, Images and Selector at Priority 1.
+// Age at Priority 0, Containers, Images and Selector at Priority 1. Two of the
+// three containers share the image nginx:1.27.
 func deploymentTable(name string) *metav1.Table {
 	return oneRowTable([]metav1.TableColumnDefinition{
 		{Name: "Name"}, {Name: "Ready"}, {Name: "Up-to-date"}, {Name: "Available"}, {Name: "Age"},
 		{Name: "Containers", Priority: 1}, {Name: "Images", Priority: 1}, {Name: "Selector", Priority: 1},
-	}, name, "3/3", int64(3), int64(3), "41d", "app,sidecar", "nginx:1.27,envoy:v1.30", "app=web")
+	}, name, "3/3", int64(3), int64(3), "41d", "app,sidecar,worker", "nginx:1.27,envoy:v1.30,nginx:1.27", "app=web")
 }
 
 // oneRowTable builds a Table with the columns and a single row. cells follow
@@ -636,4 +638,171 @@ func deploymentContainer(name string) map[string]any {
 			"capabilities": map[string]any{"drop": []any{"ALL"}},
 		},
 	}
+}
+
+// podTable7 is the one-row Table of pod7Fixture: 7 of 10 containers ready.
+func podTable7() *metav1.Table {
+	return oneRowTable([]metav1.TableColumnDefinition{
+		{Name: "Name"}, {Name: "Ready"}, {Name: "Status"}, {Name: "Restarts"}, {Name: "Age"},
+	}, "web-1", "7/10", "Running", int64(2), "3d")
+}
+
+// pod7Fixture is Pod web-1 in prod with 7 regular containers (args, probes,
+// env, ports, mounts, requests and limits), 1 init container, 1 sidecar init
+// container (restartPolicy Always), 1 ephemeral container and full statuses.
+func pod7Fixture() *unstructured.Unstructured {
+	containers := []any{}
+	statuses := []any{}
+	for i := 0; i < 7; i++ {
+		name := fmt.Sprintf("c%d", i)
+		if i == 0 {
+			name = "app"
+		}
+		containers = append(containers, pod7Container(name, "nginx:1.27"))
+		statuses = append(statuses, pod7Status(name, "nginx:1.27", int64(0)))
+	}
+	statuses[0].(map[string]any)["restartCount"] = int64(2)
+	statuses[0].(map[string]any)["lastState"] = map[string]any{"terminated": map[string]any{
+		"reason": "Error", "exitCode": int64(1), "message": "long message", "finishedAt": "2026-12-10T08:59:00Z",
+	}}
+	sidecar := pod7Container("log-shipper", "fluent:v3")
+	sidecar["restartPolicy"] = "Always"
+	pod := unstructuredObject("v1", "Pod", "prod", "web-1", map[string]any{
+		"spec": map[string]any{
+			"nodeName":            "node-1",
+			"serviceAccountName":  "web",
+			"initContainers":      []any{pod7Container("migrate", "busybox"), sidecar},
+			"containers":          containers,
+			"ephemeralContainers": []any{pod7Container("debugger", "busybox")},
+			"volumes":             []any{map[string]any{"name": "data", "emptyDir": map[string]any{}}},
+		},
+		"status": map[string]any{
+			"phase":                      "Running",
+			"initContainerStatuses":      []any{pod7Status("migrate", "busybox", int64(0)), pod7Status("log-shipper", "fluent:v3", int64(0))},
+			"containerStatuses":          statuses,
+			"ephemeralContainerStatuses": []any{pod7Status("debugger", "busybox", int64(0))},
+			"conditions":                 []any{map[string]any{"type": "Ready", "status": "True"}},
+		},
+	})
+	pod.SetUID("uid-web-1")
+	_ = unstructured.SetNestedSlice(pod.Object, []any{map[string]any{
+		"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-abc", "uid": "rs-uid", "controller": true,
+	}}, "metadata", "ownerReferences")
+	return pod
+}
+
+// pod7Container is a container spec with every field the compaction drops.
+func pod7Container(name, image string) map[string]any {
+	probe := map[string]any{"httpGet": map[string]any{"path": "/healthz", "port": int64(8080)}, "periodSeconds": int64(10)}
+	return map[string]any{
+		"name":           name,
+		"image":          image,
+		"args":           []any{"--listen=:8080", "--config=/etc/" + name + ".yaml"},
+		"env":            []any{map[string]any{"name": "MODE", "value": podEnvMarker}},
+		"ports":          []any{map[string]any{"containerPort": int64(8080), "protocol": "TCP"}},
+		"volumeMounts":   []any{map[string]any{"name": "data", "mountPath": "/data"}},
+		"livenessProbe":  probe,
+		"readinessProbe": probe,
+		"resources": map[string]any{
+			"requests": map[string]any{"memory": "128Mi", "cpu": "100m"},
+			"limits":   map[string]any{"memory": "256Mi", "cpu": "500m"},
+		},
+	}
+}
+
+// podEnvMarker is the literal env value of every pod7Fixture container.
+const podEnvMarker = "env-literal-marker"
+
+// pod7Status is a running container status with the fields compaction drops.
+func pod7Status(name, image string, restarts int64) map[string]any {
+	return map[string]any{
+		"name": name, "image": image, "imageID": "sha256:" + name, "containerID": "containerd://" + name,
+		"ready": true, "started": true, "restartCount": restarts,
+		"state": map[string]any{"running": map[string]any{"startedAt": "2026-12-10T09:00:00Z"}},
+	}
+}
+
+// preSprintStandard rebuilds the pre-sprint standard describe text of obj from
+// the new standard text: the object is the untrimmed FormatObject rendering,
+// containerStatuses use the old six-key projection of the full status entries,
+// and there is no summary.
+func preSprintStandard(obj *unstructured.Unstructured, standard string) (string, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(standard), &doc); err != nil {
+		return "", err
+	}
+	object, err := FormatObject(obj, VerbosityStandard)
+	if err != nil {
+		return "", err
+	}
+	var untrimmed map[string]any
+	if err := yaml.Unmarshal([]byte(object), &untrimmed); err != nil {
+		return "", err
+	}
+	doc["object"] = untrimmed
+	delete(doc, "summary")
+	if isPod(obj) {
+		old := []any{}
+		for _, e := range containerStatuses(obj, VerbosityFull) {
+			entry := map[string]any{}
+			for _, k := range []string{"name", "ready", "restartCount", "state", "image", "lastState"} {
+				if val, ok := e.(map[string]any)[k]; ok {
+					entry[k] = val
+				}
+			}
+			old = append(old, entry)
+		}
+		doc["containerStatuses"] = old
+	}
+	return FormatValue(doc)
+}
+
+// eventColumnDefinitions are the kubectl event columns; Name is Priority 1 like the
+// server Table.
+func eventColumnDefinitions() []metav1.TableColumnDefinition {
+	return []metav1.TableColumnDefinition{
+		{Name: "Last Seen"}, {Name: "Type"}, {Name: "Reason"}, {Name: "Object"}, {Name: "Message"},
+		{Name: "First Seen", Priority: 1}, {Name: "Count", Priority: 1}, {Name: "Name", Priority: 1},
+	}
+}
+
+// eventRow is one event Table row in namespace ns: cells are last seen, type,
+// reason, object, message, first seen and count.
+func eventRow(ns, name string, last, typ, reason, object, message, first string, count any) metav1.TableRow {
+	return rawRow(name, ns, last, typ, reason, object, message, first, count, name)
+}
+
+// eventTable is the server Table of 10 identical BackOff events of pod web-1
+// (last seen 2m..11m, first seen 3h..2h, count 1 each) plus two distinct
+// events, in namespace prod.
+func eventTable() *metav1.Table {
+	t := &metav1.Table{ColumnDefinitions: eventColumnDefinitions()}
+	for i := 0; i < 10; i++ {
+		t.Rows = append(t.Rows, eventRow("prod", fmt.Sprintf("web-1.b%d", i), fmt.Sprintf("%dm", 2+i), "Warning", "BackOff",
+			"pod/web-1", "Back-off restarting failed container", "3h", int64(1)))
+	}
+	t.Rows = append(t.Rows,
+		eventRow("prod", "web-1.p", "5m", "Normal", "Pulled", "pod/web-1", "Container image pulled", "3h", int64(1)),
+		eventRow("prod", "web-1.s", "3h", "Normal", "Scheduled", "pod/web-1", "Assigned prod/web-1 to n1", "3h", int64(1)))
+	return t
+}
+
+// typedEvents is 10 identical BackOff events of pod web-1 in prod (counts 1,
+// last timestamps 11:49..11:58 UTC on 2026-12-10, first timestamps 09:00) and
+// two distinct events.
+func typedEvents() []corev1.Event {
+	day := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	var out []corev1.Event
+	for i := 0; i < 10; i++ {
+		e := event("prod", fmt.Sprintf("b%d", i), "Pod", "web-1", "uid-web-1", day.Add(11*time.Hour+time.Duration(49+i)*time.Minute))
+		e.Message = "Back-off restarting failed container"
+		e.Count = 1
+		e.FirstTimestamp = metav1.NewTime(day.Add(9 * time.Hour))
+		out = append(out, e)
+	}
+	pulled := event("prod", "pulled", "Pod", "web-1", "uid-web-1", day.Add(9*time.Hour+time.Minute))
+	pulled.Type, pulled.Reason, pulled.Message = "Normal", "Pulled", "Container image pulled"
+	sched := event("prod", "sched", "Pod", "web-1", "uid-web-1", day.Add(9*time.Hour))
+	sched.Type, sched.Reason, sched.Message = "Normal", "Scheduled", "Assigned prod/web-1 to n1"
+	return append(out, pulled, sched)
 }

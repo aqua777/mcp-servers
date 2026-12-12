@@ -124,7 +124,9 @@ func TableToTSV(table *metav1.Table, v Verbosity, includeNamespace bool) (TSV, e
 // Every column is included regardless of Priority, in Table column order.
 // Columns named "Name" (case-insensitive) are omitted: the object already
 // carries its name. Each entry is a map with exactly one key (the column
-// name, original casing) whose value is cellString of the row cell. Duplicate
+// name, original casing) whose value is cellString of the row cell; the cell
+// of a column named "Images" (case-insensitive) is passed through
+// dedupeCommaList. Duplicate
 // column names yield duplicate entries. When no column remains (a Table with
 // only a Name column) the result is an empty, non-nil slice.
 //
@@ -153,9 +155,35 @@ func TableToSummary(table *metav1.Table) ([]any, error) {
 		if strings.EqualFold(col.Name, "Name") {
 			continue
 		}
-		out = append(out, map[string]any{col.Name: cellString(cells[i])})
+		cell := cellString(cells[i])
+		if strings.EqualFold(col.Name, "Images") {
+			cell = dedupeCommaList(cell)
+		}
+		out = append(out, map[string]any{col.Name: cell})
 	}
 	return out, nil
+}
+
+// dedupeCommaList removes repeated elements from a comma-separated list,
+// keeping the first occurrence of each element and the original order, and
+// joins the result with "," (no added spaces). Elements are compared exactly.
+// An empty string, a single element and a list without repeats are returned
+// unchanged.
+func dedupeCommaList(list string) string {
+	parts := strings.Split(list, ",")
+	if len(parts) < 2 {
+		return list
+	}
+	seen := make(map[string]bool, len(parts))
+	kept := parts[:0:0]
+	for _, p := range parts {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, ",")
 }
 
 // hasNameColumn reports whether the Table defines a "Name" column.

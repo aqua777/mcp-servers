@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -204,27 +206,90 @@ func ShapeForDescribe(obj *unstructured.Unstructured, v Verbosity) (map[string]a
 	return trimForSummary(shaped, isPod(obj)), nil
 }
 
+// podContainerKeys lists, per top-level map of a core v1 Pod, the container
+// lists that describe renders in its own containerStatuses block.
+var podContainerKeys = map[string][]string{
+	"spec":   {"containers", "initContainers", "ephemeralContainers"},
+	"status": {"containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses"},
+}
+
+// describeKeyOrder is the top-level key order of describe at standard and
+// minimal: summary, object, ownerReferences, containerStatuses, events.
+var describeKeyOrder = []string{"summary", "object", "ownerReferences", "containerStatuses", "events"}
+
+// FormatOrdered marshals a top-level map as YAML with the listed keys first,
+// in the given order, followed by any remaining keys sorted alphabetically.
+//
+// Each key is rendered with FormatValue as its own single-key mapping and the
+// fragments are concatenated, so the text of every value is byte-identical to
+// what FormatValue produces for the whole map. With an empty order the result
+// is byte-identical to FormatValue(doc). Keys of order that are absent from
+// doc are skipped. It performs no redaction, like FormatValue.
+//
+// Raises:
+//
+//	error: doc is nil
+//	error: order contains a duplicate name
+//	error: a value is not JSON-marshalable (as FormatValue)
+func FormatOrdered(doc map[string]any, order []string) (string, error) {
+	if doc == nil {
+		return "", fmt.Errorf("document is nil")
+	}
+	listed := make(map[string]bool, len(order))
+	keys := make([]string, 0, len(doc))
+	for _, k := range order {
+		if listed[k] {
+			return "", fmt.Errorf("duplicate key %q in order", k)
+		}
+		listed[k] = true
+		if _, ok := doc[k]; ok {
+			keys = append(keys, k)
+		}
+	}
+	rest := make([]string, 0, len(doc))
+	for k := range doc {
+		if !listed[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	var sb strings.Builder
+	for _, k := range append(keys, rest...) {
+		fragment, err := FormatValue(map[string]any{k: doc[k]})
+		if err != nil {
+			return "", err
+		}
+		sb.WriteString(fragment)
+	}
+	return sb.String(), nil
+}
+
 // trimForSummary returns a trimmed copy of an already redacted and shaped
 // object map. It is kind-agnostic, with one stated exception: when
-// omitPodStatuses is true it deletes status.containerStatuses and
-// status.initContainerStatuses, which describe renders in its own
-// containerStatuses block. status.ephemeralContainerStatuses is kept because
-// that block does not render it.
+// podContainers is true (core v1 Pod) it deletes spec.containers,
+// spec.initContainers, spec.ephemeralContainers and status.containerStatuses,
+// status.initContainerStatuses, status.ephemeralContainerStatuses, which
+// describe renders in its own containerStatuses block.
 //
 // Steps, in order:
 //  1. every map-valued key named "annotations" is removed at every depth,
 //     including inside lists; a non-map value under that key is kept
-//  2. when omitPodStatuses, the two status keys above are removed
+//  2. when podContainers, the six container keys above are removed
 //  3. the depth cap (see capDepth, MaxDescribeDepth)
 //
-// The function is idempotent for a fixed omitPodStatuses, does not mutate obj
+// The function is idempotent for a fixed podContainers, does not mutate obj
 // and shares no mutable containers with it.
-func trimForSummary(obj map[string]any, omitPodStatuses bool) map[string]any {
+func trimForSummary(obj map[string]any, podContainers bool) map[string]any {
 	out := dropAnnotations(obj).(map[string]any)
-	if omitPodStatuses {
-		if status, ok := out["status"].(map[string]any); ok {
-			delete(status, "containerStatuses")
-			delete(status, "initContainerStatuses")
+	if podContainers {
+		for section, keys := range podContainerKeys {
+			m, ok := out[section].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, k := range keys {
+				delete(m, k)
+			}
 		}
 	}
 	return capDepth(out, 0).(map[string]any)

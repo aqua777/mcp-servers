@@ -95,7 +95,7 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}, s.handleGet)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolDescribe,
-		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML. standard is a summary: a summary header from the server's printer columns, the object trimmed (no annotations, deep spec content shown as placeholders such as <7 items>), owner references, pod container statuses and events. full returns the complete object. minimal returns identity and owner references. Secret values are always redacted.",
+		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML. standard is a summary, in this order: a summary header from the server's printer columns, the object trimmed (no annotations, deep spec content shown as placeholders such as <7 items>), owner references, pod containers (one short entry per container merging spec and status), and events with repeats collapsed into counts. full returns the complete object with every container and event. minimal returns identity and owner references. Secret values are always redacted.",
 	}, s.handleDescribe)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolExplain,
@@ -115,7 +115,7 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}, s.handleLogs)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolTop,
-		Description: "Show node or pod CPU and memory usage (kubectl top) from metrics.k8s.io as TSV",
+		Description: "Show node or pod CPU and memory usage (kubectl top) from metrics.k8s.io as TSV. Memory is shown in Mi/Gi at standard; nodes include CPU% and MEMORY% of allocatable. Optional sortBy (name, cpu, memory) orders lists, highest usage first for cpu and memory.",
 	}, s.handleTop)
 	return srv, nil
 }

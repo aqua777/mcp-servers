@@ -79,10 +79,33 @@ func (s *serverSuite) TestDescribeDescriptionExplainsVerbosity() {
 		if tool.Name == ToolDescribe {
 			s.Contains(tool.Description, "summary")
 			s.Contains(tool.Description, "complete object")
+			s.Contains(tool.Description, "one short entry per container")
 			return
 		}
 	}
 	s.Fail("describe tool not listed")
+}
+
+func (s *serverSuite) TestTopDescriptionAndSortBySchema() {
+	srv, err := NewServerWithCluster(newFakeCluster(newGroupsDiscovery(fixtureGroups(), nil)))
+	s.Require().NoError(err)
+	res, err := connectClient(s.T(), srv).ListTools(context.Background(), nil)
+	s.Require().NoError(err)
+	for _, tool := range res.Tools {
+		if tool.Name != ToolTop {
+			continue
+		}
+		s.Equal("Show node or pod CPU and memory usage (kubectl top) from metrics.k8s.io as TSV. Memory is shown in Mi/Gi at standard; nodes include CPU% and MEMORY% of allocatable. Optional sortBy (name, cpu, memory) orders lists, highest usage first for cpu and memory.", tool.Description)
+		schema, ok := tool.InputSchema.(map[string]any)
+		s.Require().True(ok)
+		props, ok := schema["properties"].(map[string]any)
+		s.Require().True(ok)
+		sortBy, ok := props["sortBy"].(map[string]any)
+		s.Require().True(ok, "sortBy property missing")
+		s.Equal("Sort order: name, cpu or memory (lists only)", sortBy["description"])
+		return
+	}
+	s.Fail("top tool not listed")
 }
 
 func (s *serverSuite) TestTextResultAppendsWarnings() {

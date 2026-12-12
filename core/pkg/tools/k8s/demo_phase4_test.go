@@ -38,6 +38,7 @@ func (s *demoPhase4Suite) TestDescribeExplainWalkthrough() {
 	fmt.Printf("describe pod web-1:\n%s\n", out)
 	s.Contains(out, "ownerReferences:")
 	s.Contains(out, "restartCount: 2")
+	s.Contains(out, "state: running startedAt=t")
 	s.Contains(out, "reason: BackOff")
 	s.NotContains(out, "unrelated")
 

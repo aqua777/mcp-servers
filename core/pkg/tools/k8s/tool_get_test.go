@@ -224,3 +224,58 @@ func (s *getSuite) TestToolRegisteredAndCallable() {
 	s.False(res.IsError)
 	s.Equal("NAME\nweb-1\n", resultText(s.T(), res, 0))
 }
+
+func (s *getSuite) eventsCluster(table *metav1.Table) *fakeCluster {
+	return newGetCluster(tableClient("prod", table))
+}
+
+func (s *getSuite) TestEventTableCollapsedAtStandard() {
+	out := s.text(s.eventsCluster(eventTable()), GetInput{Verbosity: "standard", Resource: "events", Namespace: "prod"})
+	s.Equal("LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT\n"+
+		"2m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t3h\t10\n"+
+		"5m\tNormal\tPulled\tpod/web-1\tContainer image pulled\t3h\t1\n"+
+		"3h\tNormal\tScheduled\tpod/web-1\tAssigned prod/web-1 to n1\t3h\t1\n", out)
+}
+
+func (s *getSuite) TestEventTableNotCollapsedAtMinimalAndFull() {
+	c := s.eventsCluster(eventTable())
+	s.Equal(13, strings.Count(s.text(c, GetInput{Verbosity: "minimal", Resource: "events", Namespace: "prod"}), "\n"))
+	full := s.text(c, GetInput{Verbosity: "full", Resource: "events", Namespace: "prod"})
+	s.Equal(13, strings.Count(full, "\n"))
+	s.True(strings.HasPrefix(full, "LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT\tNAME\n"), full)
+}
+
+func (s *getSuite) TestEventTableAllNamespacesGroupsPerNamespace() {
+	t := eventTable()
+	t.Rows = append(t.Rows, eventRow("dev", "d1", "1m", "Warning", "BackOff", "pod/web-1", "Back-off restarting failed container", "1h", int64(2)))
+	tc := &fakeTableClient{tables: map[string]*metav1.Table{"": t}}
+	out := s.text(newGetCluster(tc), GetInput{Verbosity: "standard", Resource: "events", AllNamespaces: true})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	s.Require().Len(lines, 5)
+	s.Equal("NAMESPACE\tLAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT", lines[0])
+	s.Equal("prod\t2m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t3h\t10", lines[1])
+	s.Equal("dev\t1m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t1h\t2", lines[4])
+}
+
+func (s *getSuite) TestEventTableTruncationStillWarns() {
+	t := &metav1.Table{ColumnDefinitions: eventColumnDefinitions()}
+	for i := 0; i < MaxListRows+1; i++ {
+		t.Rows = append(t.Rows, eventRow("prod", fmt.Sprintf("e%d", i), "1m", "Warning", "R", "pod/a", fmt.Sprintf("m%d", i), "2m", int64(1)))
+	}
+	res, err := s.call(s.eventsCluster(t), GetInput{Verbosity: "standard", Resource: "events", Namespace: "prod"})
+	s.Require().NoError(err)
+	s.Require().Len(res.Content, 2)
+	s.Contains(resultText(s.T(), res, 1), "# warning: truncated: returned 1000 rows")
+}
+
+func (s *getSuite) TestEventTableShortRowFails() {
+	t := eventTable()
+	t.Rows[0].Cells = t.Rows[0].Cells[:2]
+	_, err := s.call(s.eventsCluster(t), GetInput{Verbosity: "standard", Resource: "events", Namespace: "prod"})
+	s.EqualError(err, "events: row 0 has 2 cells, table has 8 columns")
+}
+
+func (s *getSuite) TestPodTableUnchangedAtStandardByCollapse() {
+	s.Equal("NAME\tREADY\tSTATUS\tRESTARTS\tAGE\nweb-1\t1/1\tRunning\t0\t3d\n",
+		s.text(newGetCluster(podTables()), GetInput{Verbosity: "standard", Resource: "pods", Namespace: "prod"}))
+}

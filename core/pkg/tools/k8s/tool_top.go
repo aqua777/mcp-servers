@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -28,7 +29,20 @@ type TopInput struct {
 	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace (pods)"`
 	AllNamespaces bool   `json:"allNamespaces,omitempty" jsonschema:"All namespaces (pods, list only)"`
 	LabelSelector string `json:"labelSelector,omitempty" jsonschema:"Label selector (list only)"`
+	// SortBy orders rows: name, cpu or memory. Empty means not set, which
+	// orders by name (NAMESPACE, NAME). Lists only.
+	SortBy string `json:"sortBy,omitempty" jsonschema:"Sort order: name, cpu or memory (lists only)"`
 }
+
+// SortBy is a validated top sort order.
+type SortBy string
+
+// Valid top sort orders.
+const (
+	SortByName   SortBy = "name"
+	SortByCPU    SortBy = "cpu"
+	SortByMemory SortBy = "memory"
+)
 
 // topTarget describes what top reads: the core resource that defines scope
 // and the metrics.k8s.io resource that holds the usage.
@@ -62,11 +76,12 @@ type metricsEntry struct {
 
 // handleTop reads metrics.k8s.io/v1beta1 NodeMetrics / PodMetrics through
 // Dynamic() (no k8s.io/metrics dependency). CPU is formatted as millicores
-// ("250m"), memory as a binary SI quantity ("128Mi"). TSV, rows sorted by NAMESPACE, NAME and
-// capped at MaxListRows (warning block):
+// ("250m"); memory as a readable Mi/Gi value at standard (formatMemoryReadable)
+// and as an exact binary SI quantity at full. TSV, rows ordered by SortBy
+// (default NAMESPACE, NAME) and capped at MaxListRows (warning block):
 //
 //	nodes minimal:  NAME
-//	nodes standard: NAME, CPU(cores), MEMORY(bytes)
+//	nodes standard: NAME, CPU(cores), CPU%, MEMORY(bytes), MEMORY%
 //	nodes full:     NAME, CPU(cores), CPU%, MEMORY(bytes), MEMORY%, TIMESTAMP, WINDOW
 //	pods minimal:   [NAMESPACE,] NAME
 //	pods standard:  [NAMESPACE,] NAME, CPU(cores), MEMORY(bytes)
@@ -74,16 +89,19 @@ type metricsEntry struct {
 //
 // NAMESPACE is present for pods only when AllNamespaces is set. Percentages
 // are relative to node status.allocatable and empty when it is zero or the
-// node is unknown.
+// node is unknown. When allocatable cannot be read (ErrAllocatableUnavailable)
+// the percentages are empty and a warning block is added.
 //
 // Raises:
 //
 //	ErrInvalidVerbosity: bad verbosity
-//	ErrInvalidArgument: Resource not nodes/pods; Name with selector or AllNamespaces
+//	ErrInvalidArgument: Resource not nodes/pods; Name with selector or
+//	  AllNamespaces; invalid SortBy; SortBy together with Name
 //	ErrScope: from ValidateScope
 //	ErrMetricsUnavailable: metrics.k8s.io/v1beta1 absent from discovery, or a
 //	  metrics list returned NotFound
-//	error: other API errors (Forbidden, a named object NotFound), wrapped
+//	error: other API errors on the metrics objects, wrapped; an unparsable quantity
+//	context.Canceled / context.DeadlineExceeded: ctx done
 func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopInput) (*mcp.CallToolResult, any, error) {
 	v, err := ParseVerbosity(in.Verbosity)
 	if err != nil {
@@ -95,6 +113,13 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 	}
 	if in.Name != "" && (in.LabelSelector != "" || in.AllNamespaces) {
 		return nil, nil, fmt.Errorf("%w: labelSelector and allNamespaces apply to lists only; omit name", ErrInvalidArgument)
+	}
+	sortBy, err := ParseSortBy(in.SortBy)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.Name != "" && in.SortBy != "" {
+		return nil, nil, fmt.Errorf("%w: sortBy applies to lists only; omit name", ErrInvalidArgument)
 	}
 	ns, err := ValidateScope(target.core, in.Namespace, in.AllNamespaces, in.Name != "")
 	if err != nil {
@@ -112,6 +137,7 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 	if err != nil {
 		return nil, nil, err
 	}
+	sortMetrics(entries, sortBy)
 	var warnings []string
 	entries, warning := capEntries(entries)
 	if warning != "" {
@@ -122,9 +148,13 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 		tsv = podsTSV(entries, v, in.AllNamespaces)
 	} else {
 		allocatable := map[string]usage{}
-		if v == VerbosityFull {
-			if allocatable, err = nodeAllocatable(ctx, dyn, target.core, in.Name, in.LabelSelector); err != nil {
+		if v != VerbosityMinimal {
+			var warn string
+			if allocatable, warn, err = readAllocatable(ctx, dyn, target.core, in.Name, in.LabelSelector); err != nil {
 				return nil, nil, err
+			}
+			if warn != "" {
+				warnings = append(warnings, warn)
 			}
 		}
 		tsv = nodesTSV(entries, allocatable, v)
@@ -134,6 +164,70 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 		return nil, nil, err
 	}
 	return textResult(out, warnings...), nil, nil
+}
+
+// ParseSortBy converts the sortBy argument. The value must match exactly (no
+// trimming, no case folding). The empty string means "not set" and yields
+// SortByName.
+//
+// Args:
+//
+//	s: "", "name", "cpu" or "memory"
+//
+// Returns:
+//
+//	the sort order
+//
+// Raises:
+//
+//	ErrInvalidArgument: any other value; the message lists the valid values
+func ParseSortBy(s string) (SortBy, error) {
+	switch SortBy(s) {
+	case "":
+		return SortByName, nil
+	case SortByName, SortByCPU, SortByMemory:
+		return SortBy(s), nil
+	}
+	return "", fmt.Errorf("%w: sortBy %q must be one of: name, cpu, memory", ErrInvalidArgument, s)
+}
+
+// readAllocatable returns node allocatable for the percentage columns. An
+// ErrAllocatableUnavailable failure is not an error for the caller: the map is
+// empty and warning holds the text for a warning block.
+func readAllocatable(ctx context.Context, dyn dynamic.Interface, core Resource, name, selector string) (alloc map[string]usage, warning string, err error) {
+	alloc, err = nodeAllocatable(ctx, dyn, core, name, selector)
+	if errors.Is(err, ErrAllocatableUnavailable) {
+		return map[string]usage{}, err.Error(), nil
+	}
+	return alloc, "", err
+}
+
+// sortMetrics orders entries in place (stable): by name (namespace, then
+// name), or by cpu / memory usage descending with ties by namespace and name.
+// It runs before capEntries so the MaxListRows cut keeps the highest rows.
+//
+// Args:
+//
+//	entries: parsed metrics, any order
+//	by: validated sort order
+func sortMetrics(entries []metricsEntry, by SortBy) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		switch by {
+		case SortByCPU:
+			if a.usage.cpuMilli != b.usage.cpuMilli {
+				return a.usage.cpuMilli > b.usage.cpuMilli
+			}
+		case SortByMemory:
+			if a.usage.memBytes != b.usage.memBytes {
+				return a.usage.memBytes > b.usage.memBytes
+			}
+		}
+		if a.namespace != b.namespace {
+			return a.namespace < b.namespace
+		}
+		return a.name < b.name
+	})
 }
 
 // parseTopResource maps the resource argument to nodes or pods.
@@ -201,7 +295,8 @@ func getOrList(ctx context.Context, client dynamic.ResourceInterface, name, sele
 	return list.Items, nil
 }
 
-// parseMetricsItems parses and sorts metrics objects by namespace, then name.
+// parseMetricsItems parses metrics objects in the order given; callers order
+// them with sortMetrics.
 func parseMetricsItems(items []unstructured.Unstructured, pods bool) ([]metricsEntry, error) {
 	entries := make([]metricsEntry, 0, len(items))
 	for i := range items {
@@ -211,12 +306,6 @@ func parseMetricsItems(items []unstructured.Unstructured, pods bool) ([]metricsE
 		}
 		entries = append(entries, e)
 	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].namespace != entries[j].namespace {
-			return entries[i].namespace < entries[j].namespace
-		}
-		return entries[i].name < entries[j].name
-	})
 	return entries, nil
 }
 
@@ -288,10 +377,19 @@ func capEntries(entries []metricsEntry) ([]metricsEntry, string) {
 }
 
 // nodeAllocatable maps node names to status.allocatable.
+//
+// Raises:
+//
+//	ErrAllocatableUnavailable: the node get/list failed with an API error
+//	context.Canceled / context.DeadlineExceeded: unwrapped, ctx done
+//	error: an allocatable quantity does not parse (the message names the node)
 func nodeAllocatable(ctx context.Context, dyn dynamic.Interface, core Resource, name, selector string) (map[string]usage, error) {
 	items, err := getOrList(ctx, resourceClient(dyn, core, ""), name, selector)
 	if err != nil {
-		return nil, fmt.Errorf("reading node allocatable: %w", err)
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrAllocatableUnavailable, err)
 	}
 	out := make(map[string]usage, len(items))
 	for i := range items {
@@ -312,7 +410,7 @@ func nodesTSV(entries []metricsEntry, allocatable map[string]usage, v Verbosity)
 	case VerbosityMinimal:
 		t.Columns = []string{"NAME"}
 	case VerbosityStandard:
-		t.Columns = []string{"NAME", "CPU(cores)", "MEMORY(bytes)"}
+		t.Columns = []string{"NAME", "CPU(cores)", "CPU%", "MEMORY(bytes)", "MEMORY%"}
 	default:
 		t.Columns = []string{"NAME", "CPU(cores)", "CPU%", "MEMORY(bytes)", "MEMORY%", "TIMESTAMP", "WINDOW"}
 	}
@@ -322,11 +420,12 @@ func nodesTSV(entries []metricsEntry, allocatable map[string]usage, v Verbosity)
 		switch v {
 		case VerbosityMinimal:
 			row = []string{e.name}
-		case VerbosityStandard:
-			row = []string{e.name, formatCPU(e.usage.cpuMilli), formatMemory(e.usage.memBytes)}
 		default:
 			row = []string{e.name, formatCPU(e.usage.cpuMilli), formatPercent(e.usage.cpuMilli, alloc.cpuMilli),
-				formatMemory(e.usage.memBytes), formatPercent(e.usage.memBytes, alloc.memBytes), e.timestamp, e.window}
+				memoryCell(e.usage.memBytes, v), formatPercent(e.usage.memBytes, alloc.memBytes)}
+			if v == VerbosityFull {
+				row = append(row, e.timestamp, e.window)
+			}
 		}
 		t.Rows = append(t.Rows, row)
 	}
@@ -354,10 +453,10 @@ func podsTSV(entries []metricsEntry, v Verbosity, includeNamespace bool) TSV {
 		case VerbosityMinimal:
 			rows = [][]string{{e.name}}
 		case VerbosityStandard:
-			rows = [][]string{{e.name, formatCPU(e.usage.cpuMilli), formatMemory(e.usage.memBytes)}}
+			rows = [][]string{{e.name, formatCPU(e.usage.cpuMilli), memoryCell(e.usage.memBytes, v)}}
 		default:
 			for _, c := range e.containers {
-				rows = append(rows, []string{e.name, c.name, formatCPU(c.usage.cpuMilli), formatMemory(c.usage.memBytes), e.timestamp, e.window})
+				rows = append(rows, []string{e.name, c.name, formatCPU(c.usage.cpuMilli), memoryCell(c.usage.memBytes, v), e.timestamp, e.window})
 			}
 			if len(e.containers) == 0 {
 				rows = [][]string{{e.name, "", "", "", e.timestamp, e.window}}
@@ -380,6 +479,45 @@ func formatCPU(milli int64) string { return fmt.Sprintf("%dm", milli) }
 // "300Ki" when the value is not a whole number of larger units.
 func formatMemory(bytes int64) string {
 	return resource.NewQuantity(bytes, resource.BinarySI).String()
+}
+
+// memoryCell renders a memory cell: readable at standard, exact otherwise.
+func memoryCell(bytes int64, v Verbosity) string {
+	if v == VerbosityStandard {
+		return formatMemoryReadable(bytes)
+	}
+	return formatMemory(bytes)
+}
+
+// formatMemoryReadable renders bytes for top at standard.
+//
+//	bytes < 1 Mi:         whole Ki, rounded up ("300Ki"); 0 is "0"
+//	1 Mi <= bytes < 1 Gi: whole Mi, rounded to nearest ("414Mi"); a value whose
+//	                      rounded Mi is 1024 is "1Gi"
+//	bytes >= 1 Gi:        Gi with one decimal, a trailing ".0" dropped
+//	                      ("1Gi", "1.5Gi", "12.3Gi")
+//
+// Args:
+//
+//	bytes: non-negative byte count
+//
+// Returns:
+//
+//	the text
+func formatMemoryReadable(bytes int64) string {
+	const ki, mi, gi = int64(1) << 10, int64(1) << 20, int64(1) << 30
+	switch {
+	case bytes == 0:
+		return "0"
+	case bytes < mi:
+		return fmt.Sprintf("%dKi", (bytes+ki-1)/ki)
+	case bytes < gi:
+		if m := (bytes + mi/2) / mi; m < 1024 {
+			return fmt.Sprintf("%dMi", m)
+		}
+		return "1Gi"
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(bytes)/float64(gi)), ".0") + "Gi"
 }
 
 // formatPercent renders used/total as a whole percentage; it is empty when

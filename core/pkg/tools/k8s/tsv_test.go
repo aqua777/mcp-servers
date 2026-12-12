@@ -180,3 +180,34 @@ func (s *tsvSuite) TestTableToSummaryUnusableTables() {
 	_, err := TableToSummary(cases["two rows"])
 	s.Contains(err.Error(), "2 rows")
 }
+
+func (s *tsvSuite) TestTableToSummaryDedupesImagesColumnOnly() {
+	table := &metav1.Table{
+		ColumnDefinitions: []metav1.TableColumnDefinition{{Name: "Name"}, {Name: "Containers"}, {Name: "Images"}, {Name: "images"}, {Name: "Selector"}},
+		Rows:              []metav1.TableRow{rawRow("web", "", "web", "app,app", "a:1,b:2,a:1", "x,x", "k=v,k=v")},
+	}
+	got, err := TableToSummary(table)
+	s.Require().NoError(err)
+	s.Equal([]any{
+		map[string]any{"Containers": "app,app"},
+		map[string]any{"Images": "a:1,b:2"},
+		map[string]any{"images": "x"},
+		map[string]any{"Selector": "k=v,k=v"},
+	}, got)
+}
+
+func (s *tsvSuite) TestDedupeCommaList() {
+	cases := map[string]string{
+		"a,b,a":                             "a,b",
+		"a,a,a":                             "a",
+		"a,b,c":                             "a,b,c",
+		"":                                  "",
+		"a":                                 "a",
+		"c,b,c,a,b":                         "c,b,a",
+		"A,a":                               "A,a",
+		"reg.io/x/y:1.0,z:2,reg.io/x/y:1.0": "reg.io/x/y:1.0,z:2",
+	}
+	for in, want := range cases {
+		s.Equal(want, dedupeCommaList(in), in)
+	}
+}

@@ -37,16 +37,21 @@ type DescribeInput struct {
 //	                   yields no columns besides Name
 //	object:            ShapeObject(obj, v)
 //	ownerReferences:   copy of metadata.ownerReferences; omitted when none
-//	containerStatuses: Pods only; init container statuses first. name, ready,
-//	                   restartCount, state, image and lastState; full embeds the
-//	                   complete status entries
+//	containerStatuses: Pods only. standard: one compact entry per container
+//	                   (init, regular, ephemeral) merging spec and status (see
+//	                   podContainerSummary); full embeds the complete init and
+//	                   regular status entries
 //	events:            events whose involvedObject matches the object (kind,
 //	                   name, namespace, uid), oldest first, newest
 //	                   MaxDescribeEvents kept. Cluster-scoped objects read events
-//	                   from namespace "default". standard: type, reason,
-//	                   message, count, lastTimestamp; full: complete events
+//	                   from namespace "default". standard: events collapsed by
+//	                   type, reason and message (see collapseEvents), each with
+//	                   type, reason, message, count, firstTimestamp,
+//	                   lastTimestamp, and the cap counts groups; full: complete
+//	                   raw events
 //
-// minimal emits object and ownerReferences only.
+// Standard and minimal render the keys in describeKeyOrder; full is
+// alphabetical. minimal emits object and ownerReferences only.
 //
 // At standard one extra Table request is made after the object GET. Its
 // failure never fails the call: an ErrSummaryUnavailable becomes a
@@ -100,11 +105,20 @@ func (s *server) handleDescribe(ctx context.Context, _ *mcp.CallToolRequest, in 
 		}
 		doc["events"] = events
 	}
-	out, err := FormatValue(doc)
+	out, err := formatDescribe(doc, v)
 	if err != nil {
 		return nil, nil, err
 	}
 	return textResult(out, warnings...), nil, nil
+}
+
+// formatDescribe renders the describe document: full alphabetically, other
+// verbosities in describeKeyOrder.
+func formatDescribe(doc map[string]any, v Verbosity) (string, error) {
+	if v == VerbosityFull {
+		return FormatValue(doc)
+	}
+	return FormatOrdered(doc, describeKeyOrder)
 }
 
 // addSummary stores the summary of the object in doc under "summary". An
@@ -191,39 +205,206 @@ func isPod(obj *unstructured.Unstructured) bool {
 	return obj.GetAPIVersion() == "v1" && obj.GetKind() == "Pod"
 }
 
-// containerStatuses lists the init container statuses followed by the
-// container statuses of a Pod, projected for the verbosity.
+// containerStatuses lists the containers of a Pod for the verbosity.
+//
+//	standard: podContainerSummary(ShapeObject(obj, standard)), so the merge only
+//	          reads redacted data
+//	full:     init container statuses followed by container statuses, complete
+//	          entries
+//
+// Malformed (non-map) elements are skipped in both modes.
 func containerStatuses(obj *unstructured.Unstructured, v Verbosity) []any {
+	if v != VerbosityFull {
+		shaped, err := ShapeObject(obj, v)
+		if err != nil {
+			return []any{}
+		}
+		return podContainerSummary(shaped)
+	}
 	out := []any{}
 	for _, field := range []string{"initContainerStatuses", "containerStatuses"} {
 		entries, _, _ := unstructured.NestedSlice(obj.Object, "status", field)
-		for _, e := range entries {
-			entry, ok := e.(map[string]any)
-			if !ok {
-				continue
-			}
-			out = append(out, projectStatus(entry, v))
+		for _, entry := range mapElements(entries) {
+			out = append(out, entry)
 		}
 	}
 	return out
 }
 
-// statusKeys are the container status fields kept below full verbosity.
-var statusKeys = []string{"name", "ready", "restartCount", "state", "image", "lastState"}
+// containerGroup describes one spec/status list pair of a Pod.
+type containerGroup struct {
+	specKey, statusKey string
+	kind               string // type of its entries; "" for regular containers
+}
 
-// projectStatus keeps the standard fields of a container status; full keeps
-// the entry unchanged.
-func projectStatus(entry map[string]any, v Verbosity) map[string]any {
-	if v == VerbosityFull {
-		return entry
-	}
-	out := make(map[string]any, len(statusKeys))
-	for _, k := range statusKeys {
-		if val, ok := entry[k]; ok {
-			out[k] = val
+// containerGroups are the Pod container groups in output order.
+var containerGroups = []containerGroup{
+	{"initContainers", "initContainerStatuses", "init"},
+	{"containers", "containerStatuses", ""},
+	{"ephemeralContainers", "ephemeralContainerStatuses", "ephemeral"},
+}
+
+// podContainerSummary builds the compact container list of a Pod from an
+// already redacted and shaped object map (the output of ShapeObject, never the
+// raw object).
+//
+// Groups, in order: initContainers, containers, ephemeralContainers. Within a
+// group, entries follow spec order; each spec container is merged by name with
+// its status. Status entries without a spec container of that name are
+// appended after the spec entries of their group; non-map list elements are
+// skipped.
+//
+// Entry keys (omitted when the source is absent or empty): name, image (status
+// image, else spec image), type (init, sidecar, ephemeral; absent for regular
+// containers), ready, restartCount, state, lastState, requests, limits. The
+// result is never nil.
+func podContainerSummary(shaped map[string]any) []any {
+	out := []any{}
+	for _, g := range containerGroups {
+		specs := mapElements(nestedList(shaped, "spec", g.specKey))
+		statuses := mapElements(nestedList(shaped, "status", g.statusKey))
+		byName := make(map[string]map[string]any, len(statuses))
+		for _, st := range statuses {
+			byName[stringValue(st["name"])] = st
+		}
+		used := make(map[string]bool, len(specs))
+		for _, spec := range specs {
+			name := stringValue(spec["name"])
+			used[name] = true
+			out = append(out, containerEntry(g, spec, byName[name]))
+		}
+		for _, st := range statuses {
+			if !used[stringValue(st["name"])] {
+				out = append(out, containerEntry(g, nil, st))
+			}
 		}
 	}
 	return out
+}
+
+// containerEntry merges a container spec and status (either may be nil) into
+// one compact entry of group g.
+func containerEntry(g containerGroup, spec, status map[string]any) map[string]any {
+	entry := map[string]any{}
+	setIfPresent(entry, "name", firstOf(status["name"], spec["name"]))
+	setIfPresent(entry, "image", firstOf(status["image"], spec["image"]))
+	setIfPresent(entry, "type", containerType(g, spec))
+	for _, k := range []string{"ready", "restartCount"} {
+		if val, ok := status[k]; ok {
+			entry[k] = val
+		}
+	}
+	setIfPresent(entry, "state", describeState(status["state"]))
+	setIfPresent(entry, "lastState", describeState(status["lastState"]))
+	resources, _ := spec["resources"].(map[string]any)
+	setIfPresent(entry, "requests", describeQuantities(resources["requests"]))
+	setIfPresent(entry, "limits", describeQuantities(resources["limits"]))
+	return entry
+}
+
+// containerType returns the type of an entry of group g: sidecar for an init
+// container with restartPolicy Always, else the group's kind.
+func containerType(g containerGroup, spec map[string]any) string {
+	if g.kind == "init" && spec["restartPolicy"] == "Always" {
+		return "sidecar"
+	}
+	return g.kind
+}
+
+// stateFields are the inner keys describeState shows, in order.
+var stateFields = []string{"reason", "exitCode", "signal", "startedAt", "finishedAt"}
+
+// describeState renders a container state or lastState map as one line.
+//
+// A map with exactly one key (running, waiting or terminated) whose value is a
+// map becomes the key followed by " name=value" for each of reason, exitCode,
+// signal, startedAt, finishedAt that is present and non-empty, in that order.
+// An empty map or nil yields "". Any other shape is returned as its fmt.Sprint
+// text.
+func describeState(state any) string {
+	if state == nil {
+		return ""
+	}
+	m, ok := state.(map[string]any)
+	if !ok {
+		return fmt.Sprint(state)
+	}
+	if len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, 1)
+	for key := range m {
+		keys = append(keys, key)
+	}
+	inner, isMap := m[keys[0]].(map[string]any)
+	if len(keys) != 1 || !isMap {
+		return fmt.Sprint(state)
+	}
+	parts := []string{keys[0]}
+	for _, f := range stateFields {
+		if v, present := inner[f]; present && fmt.Sprint(v) != "" {
+			parts = append(parts, fmt.Sprintf("%s=%v", f, v))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// describeQuantities renders a resources.requests or resources.limits map as
+// "name=value" pairs joined by single spaces, sorted by resource name. nil or
+// an empty map yields "".
+func describeQuantities(quantities any) string {
+	m, _ := quantities.(map[string]any)
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	pairs := make([]string, len(names))
+	for i, name := range names {
+		pairs[i] = fmt.Sprintf("%s=%v", name, m[name])
+	}
+	return strings.Join(pairs, " ")
+}
+
+// nestedList returns the list at obj[section][key], or nil.
+func nestedList(obj map[string]any, section, key string) []any {
+	m, _ := obj[section].(map[string]any)
+	list, _ := m[key].([]any)
+	return list
+}
+
+// mapElements returns the map elements of list, skipping other elements.
+func mapElements(list []any) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, e := range list {
+		if m, ok := e.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// stringValue returns v when it is a string, else "".
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// firstOf returns the first non-empty string among values, else "".
+func firstOf(values ...any) string {
+	for _, v := range values {
+		if s := stringValue(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// setIfPresent sets m[key] = value unless value is "".
+func setIfPresent(m map[string]any, key, value string) {
+	if value != "" {
+		m[key] = value
+	}
 }
 
 // eventNamespace returns the namespace holding the events of an object.
@@ -242,6 +423,16 @@ func (s *server) describeEvents(ctx context.Context, obj *unstructured.Unstructu
 		return nil, fmt.Errorf("listing events for %s %q: %w", obj.GetKind(), obj.GetName(), err)
 	}
 	out := []any{}
+	if v != VerbosityFull {
+		groups := collapseEvents(list.Items)
+		if len(groups) > MaxDescribeEvents {
+			groups = groups[len(groups)-MaxDescribeEvents:]
+		}
+		for _, g := range groups {
+			out = append(out, groupEntry(g))
+		}
+		return out, nil
+	}
 	for _, e := range newestEvents(list.Items, MaxDescribeEvents) {
 		entry, err := eventEntry(e, v)
 		if err != nil {
@@ -305,14 +496,5 @@ func eventEntry(e corev1.Event, v Verbosity) (map[string]any, error) {
 		u.SetKind("Event")
 		return ShapeObject(u, VerbosityFull)
 	}
-	entry := map[string]any{
-		"type":    e.Type,
-		"reason":  e.Reason,
-		"message": e.Message,
-		"count":   e.Count,
-	}
-	if !e.LastTimestamp.IsZero() {
-		entry["lastTimestamp"] = e.LastTimestamp.UTC().Format(time.RFC3339)
-	}
-	return entry, nil
+	return groupEntry(collapseEvents([]corev1.Event{e})[0]), nil
 }

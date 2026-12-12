@@ -130,12 +130,16 @@ func (s *describeSuite) TestStandardStatusesAndEvents() {
 	s.Require().NoError(err)
 	statuses := doc["containerStatuses"].([]any)
 	s.Require().Len(statuses, 2)
-	s.Equal("init", statuses[0].(map[string]any)["name"])
+	init := statuses[0].(map[string]any)
+	s.Equal("init", init["name"])
+	s.Equal("init", init["type"])
+	s.Equal("terminated exitCode=0", init["state"])
 	app := statuses[1].(map[string]any)
 	s.Equal("nginx:1.27", app["image"])
 	s.EqualValues(2, app["restartCount"])
-	s.Contains(app, "lastState")
+	s.Equal("terminated exitCode=1", app["lastState"])
 	s.NotContains(app, "containerID")
+	s.NotContains(app, "type")
 
 	events := doc["events"].([]any)
 	s.Require().Len(events, 2, "only events of this Pod")
@@ -146,9 +150,11 @@ func (s *describeSuite) TestStandardStatusesAndEvents() {
 
 	s.Equal([]string{"Status", "Age"}, summaryOrder(doc))
 
-	status := doc["object"].(map[string]any)["status"]
-	s.NotContains(status, "containerStatuses")
-	s.NotContains(status, "initContainerStatuses")
+	object := doc["object"].(map[string]any)
+	s.NotContains(object["spec"], "containers")
+	s.NotContains(object["spec"], "initContainers")
+	s.NotContains(object["status"], "containerStatuses")
+	s.NotContains(object["status"], "initContainerStatuses")
 }
 
 func (s *describeSuite) TestFullEmbedsCompleteEntries() {
@@ -280,8 +286,9 @@ func (s *describeSuite) TestMalformedStatusEntriesSkipped() {
 	pod := podFixture()
 	s.Require().NoError(unstructured.SetNestedSlice(pod.Object, []any{"not-a-map", map[string]any{"name": "app"}}, "status", "containerStatuses"))
 	statuses := containerStatuses(pod, VerbosityStandard)
-	s.Require().Len(statuses, 2) // the init container and app
+	s.Require().Len(statuses, 2) // the init status without spec, then app
 	s.Equal("app", statuses[1].(map[string]any)["name"])
+	s.Equal("app", containerStatuses(pod, VerbosityFull)[1].(map[string]any)["name"], "full skips the string element too")
 }
 
 func (s *describeSuite) TestSummaryFollowsServerColumnOrder() {
@@ -358,7 +365,10 @@ func (s *describeSuite) TestUnusablePodTableKeepsContainerStatuses() {
 	res, err := s.call(c, DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"})
 	s.Require().NoError(err)
 	s.Require().Len(res.Content, 2)
-	s.Contains(resultText(s.T(), res, 0), "containerStatuses:")
+	body := resultText(s.T(), res, 0)
+	s.True(strings.HasPrefix(body, "object:"), "no summary: object comes first")
+	s.Less(strings.Index(body, "\nownerReferences:"), strings.Index(body, "\ncontainerStatuses:"))
+	s.Less(strings.Index(body, "\ncontainerStatuses:"), strings.Index(body, "\nevents:"))
 	s.Contains(resultText(s.T(), res, 1), ErrTableUnsupported.Error())
 }
 
@@ -486,4 +496,253 @@ func (s *describeSuite) TestStandardSecretTrimmedAndRedacted() {
 	s.Equal(map[string]any{"pw": RedactedValue}, object["data"])
 	s.Equal(map[string]any{"user": RedactedValue}, object["stringData"])
 	s.NotContains(object["metadata"], "annotations")
+}
+
+func (s *describeSuite) TestDescribeState() {
+	s.Equal("running startedAt=t", describeState(map[string]any{"running": map[string]any{"startedAt": "t"}}))
+	s.Equal("waiting reason=CrashLoopBackOff", describeState(map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff", "message": "back-off"}}))
+	s.Equal("terminated reason=Error exitCode=1 finishedAt=f", describeState(map[string]any{"terminated": map[string]any{
+		"finishedAt": "f", "exitCode": int64(1), "reason": "Error", "message": "boom", "containerID": "id", "signal": "",
+	}}))
+	s.Equal("terminated reason=R exitCode=9 signal=15 startedAt=s finishedAt=f", describeState(map[string]any{"terminated": map[string]any{
+		"finishedAt": "f", "startedAt": "s", "signal": int64(15), "exitCode": int64(9), "reason": "R",
+	}}))
+	s.Equal("running", describeState(map[string]any{"running": map[string]any{}}))
+	s.Equal("", describeState(nil))
+	s.Equal("", describeState(map[string]any{}))
+	s.Equal(fmt.Sprint(map[string]any{"a": 1, "b": 2}), describeState(map[string]any{"a": 1, "b": 2}))
+	s.Equal("text", describeState("text"))
+	s.Equal("map[running:x]", describeState(map[string]any{"running": "x"}))
+}
+
+func (s *describeSuite) TestDescribeQuantities() {
+	s.Equal("cpu=100m memory=128Mi", describeQuantities(map[string]any{"memory": "128Mi", "cpu": "100m"}))
+	s.Equal("", describeQuantities(nil))
+	s.Equal("", describeQuantities(map[string]any{}))
+	s.Equal("pods=3", describeQuantities(map[string]any{"pods": int64(3)}))
+}
+
+func (s *describeSuite) shaped(obj *unstructured.Unstructured) map[string]any {
+	shaped, err := ShapeObject(obj, VerbosityStandard)
+	s.Require().NoError(err)
+	return shaped
+}
+
+func (s *describeSuite) TestPodContainerSummaryOrderAndTypes() {
+	entries := podContainerSummary(s.shaped(pod7Fixture()))
+	s.Require().Len(entries, 10)
+	var got []string
+	for _, e := range entries {
+		m := e.(map[string]any)
+		got = append(got, fmt.Sprintf("%s:%v", m["name"], m["type"]))
+	}
+	s.Equal([]string{
+		"migrate:init", "log-shipper:sidecar", "app:<nil>", "c1:<nil>", "c2:<nil>", "c3:<nil>", "c4:<nil>", "c5:<nil>", "c6:<nil>", "debugger:ephemeral",
+	}, got)
+
+	app := entries[2].(map[string]any)
+	s.Equal(map[string]any{
+		"name": "app", "image": "nginx:1.27", "ready": true, "restartCount": int64(2),
+		"state":     "running startedAt=2026-12-10T09:00:00Z",
+		"lastState": "terminated reason=Error exitCode=1 finishedAt=2026-12-10T08:59:00Z",
+		"requests":  "cpu=100m memory=128Mi", "limits": "cpu=500m memory=256Mi",
+	}, app)
+	for _, e := range entries {
+		for k := range e.(map[string]any) {
+			s.Contains([]string{"name", "image", "type", "ready", "restartCount", "state", "lastState", "requests", "limits"}, k)
+		}
+	}
+}
+
+func (s *describeSuite) TestPodContainerSummaryMergeRules() {
+	shaped := map[string]any{
+		"spec": map[string]any{
+			"initContainers": []any{
+				map[string]any{"name": "plain", "image": "i", "restartPolicy": "Never"},
+				"skipped",
+			},
+			"containers": []any{
+				map[string]any{"name": "b", "image": "spec-image"},
+				map[string]any{"name": "a", "image": "a-image"},
+			},
+		},
+		"status": map[string]any{
+			"containerStatuses": []any{
+				map[string]any{"name": "ghost", "image": "g"},
+				map[string]any{"name": "a", "image": "status-image", "ready": false},
+				42,
+			},
+		},
+	}
+	got := podContainerSummary(shaped)
+	s.Equal([]any{
+		map[string]any{"name": "plain", "image": "i", "type": "init"},
+		map[string]any{"name": "b", "image": "spec-image"},
+		map[string]any{"name": "a", "image": "status-image", "ready": false},
+		map[string]any{"name": "ghost", "image": "g"},
+	}, got)
+}
+
+func (s *describeSuite) TestPodContainerSummaryEmptyAndPure() {
+	got := podContainerSummary(map[string]any{})
+	s.NotNil(got)
+	s.Empty(got)
+
+	pod := s.shaped(pod7Fixture())
+	snapshot := s.shaped(pod7Fixture())
+	podContainerSummary(pod)
+	s.Equal(snapshot, pod)
+}
+
+func (s *describeSuite) TestContainerStatusesStandardReadsRedactedShape() {
+	pod := pod7Fixture()
+	s.Equal(podContainerSummary(s.shaped(pod)), containerStatuses(pod, VerbosityStandard))
+	s.Empty(containerStatuses(&unstructured.Unstructured{Object: map[string]any{}}, VerbosityStandard), "an invalid object yields no entries")
+}
+
+func (s *describeSuite) TestPodEnvLiteralOnlyAtFull() {
+	in := DescribeInput{Resource: "pods", Name: "web-1", Namespace: "prod"}
+	for v, want := range map[string]bool{"minimal": false, "standard": false, "full": true} {
+		in.Verbosity = v
+		res, err := s.call(s.cluster(nil, pod7Fixture()), in)
+		s.Require().NoError(err)
+		s.Equal(want, strings.Contains(resultText(s.T(), res, 0), podEnvMarker), v)
+	}
+}
+
+// topLevelOffsets returns the offsets of the given top-level keys in text.
+func topLevelOffsets(text string, keys ...string) []int {
+	out := make([]int, len(keys))
+	for i, k := range keys {
+		if strings.HasPrefix(text, k+":") {
+			out[i] = 0
+			continue
+		}
+		out[i] = strings.Index(text, "\n"+k+":")
+	}
+	return out
+}
+
+func (s *describeSuite) TestStandardKeyOrderInRenderedText() {
+	c := newGetCluster(tableClient("prod", podTable7()), pod7Fixture())
+	c.core = eventsClient(s.podEvents(), nil)
+	res, err := s.call(c, DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	text := resultText(s.T(), res, 0)
+	offsets := topLevelOffsets(text, "summary", "object", "ownerReferences", "containerStatuses", "events")
+	s.Equal(0, offsets[0])
+	for i := 1; i < len(offsets); i++ {
+		s.Greater(offsets[i], offsets[i-1], "key %d out of order", i)
+	}
+}
+
+func (s *describeSuite) TestNameOnlyTableStartsWithObject() {
+	table := oneRowTable([]metav1.TableColumnDefinition{{Name: "Name"}}, "web-1")
+	c := newGetCluster(tableClient("prod", table), podFixture())
+	c.core = eventsClient(nil, nil)
+	res, err := s.call(c, DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	s.True(strings.HasPrefix(resultText(s.T(), res, 0), "object:"))
+}
+
+func (s *describeSuite) TestFullKeysStayAlphabetical() {
+	res, err := s.call(s.cluster(s.podEvents(), podFixture()), DescribeInput{Verbosity: "full", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	offsets := topLevelOffsets(resultText(s.T(), res, 0), "containerStatuses", "events", "object", "ownerReferences")
+	s.Less(offsets[0], offsets[1])
+	s.Less(offsets[1], offsets[2])
+	s.Less(offsets[2], offsets[3])
+}
+
+func (s *describeSuite) TestPendingPodListsContainersWithoutStatusKeys() {
+	pod := unstructuredObject("v1", "Pod", "prod", "pending", map[string]any{
+		"spec": map[string]any{"containers": []any{map[string]any{
+			"name": "app", "image": "nginx", "resources": map[string]any{"limits": map[string]any{"cpu": "1"}},
+		}}},
+	})
+	doc, err := s.describe(s.cluster(nil, pod), DescribeInput{Verbosity: "standard", Resource: "pods", Name: "pending", Namespace: "prod"})
+	s.Require().NoError(err)
+	s.Equal([]any{map[string]any{"name": "app", "image": "nginx", "limits": "cpu=1"}}, doc["containerStatuses"])
+}
+
+func (s *describeSuite) TestFixtureSizes() {
+	text := func(c *fakeCluster, resource, name string) string {
+		res, err := s.call(c, DescribeInput{Verbosity: "standard", Resource: resource, Name: name, Namespace: "prod"})
+		s.Require().NoError(err)
+		return resultText(s.T(), res, 0)
+	}
+	pod := newGetCluster(tableClient("prod", podTable7()), pod7Fixture())
+	pod.core = eventsClient(nil, nil)
+	std := text(pod, "pods", "web-1")
+	old, err := preSprintStandard(pod7Fixture(), std)
+	s.Require().NoError(err)
+	s.Less(strings.Count(std, "\n"), 150)
+	s.LessOrEqual(float64(strings.Count(std, "\n")), 0.4*float64(strings.Count(old, "\n")))
+	var doc map[string]any
+	s.Require().NoError(yaml.Unmarshal([]byte(std), &doc))
+	s.Len(doc["containerStatuses"], 10)
+
+	dep := newGetCluster(tableClient("prod", deploymentTable("stargate-dev")), deployment7Fixture())
+	dep.core = eventsClient(nil, nil)
+	std = text(dep, "deployments", "stargate-dev")
+	s.Less(strings.Count(std, "\n"), 80)
+	s.True(strings.HasPrefix(std, "summary:"))
+	s.Contains(std, "- Images: nginx:1.27,envoy:v1.30\n")
+}
+
+func (s *describeSuite) TestStandardCollapsesIdenticalEvents() {
+	events := append(typedEvents(), event("prod", "other-name", "Pod", "web-2", "uid-web-2", describeBase))
+	doc, err := s.describe(s.cluster(events, podFixture()), DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	got := doc["events"].([]any)
+	s.Require().Len(got, 3)
+	merged := got[2].(map[string]any)
+	s.EqualValues(10, merged["count"])
+	s.Equal("2026-12-10T09:00:00Z", merged["firstTimestamp"])
+	s.Equal("2026-12-10T11:58:00Z", merged["lastTimestamp"])
+	s.Equal("Scheduled", got[0].(map[string]any)["reason"])
+}
+
+func (s *describeSuite) TestEventsCapCountsGroups() {
+	var events []corev1.Event
+	for i := 0; i < MaxDescribeEvents+5; i++ {
+		e := event("prod", fmt.Sprintf("e%03d", i), "Pod", "web-1", "uid-web-1", describeBase.Add(time.Duration(i)*time.Second))
+		e.Message = "same"
+		events = append(events, e)
+	}
+	doc, err := s.describe(s.cluster(events, podFixture()), DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	got := doc["events"].([]any)
+	s.Require().Len(got, 1)
+	s.EqualValues(3*(MaxDescribeEvents+5), got[0].(map[string]any)["count"])
+}
+
+func (s *describeSuite) TestFullKeepsRawEvents() {
+	doc, err := s.describe(s.cluster(typedEvents(), podFixture()), DescribeInput{Verbosity: "full", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	s.Len(doc["events"], 12)
+}
+
+func (s *describeSuite) TestEventEntryStandardIsOneEventGroup() {
+	e := event("prod", "e", "Pod", "p", "", describeBase)
+	e.Count = 0
+	e.FirstTimestamp = metav1.NewTime(describeBase.Add(-time.Hour))
+	entry, err := eventEntry(e, VerbosityStandard)
+	s.Require().NoError(err)
+	s.Equal(map[string]any{
+		"type": "Warning", "reason": "BackOff", "message": "msg e", "count": int64(1),
+		"firstTimestamp": "2026-01-01T11:00:00Z", "lastTimestamp": "2026-01-01T12:00:00Z",
+	}, entry)
+}
+
+func (s *describeSuite) TestFullCapsRawEventsKeepingNewest() {
+	var events []corev1.Event
+	for i := 0; i < MaxDescribeEvents+5; i++ {
+		events = append(events, event("prod", fmt.Sprintf("e%03d", i), "Pod", "web-1", "uid-web-1", describeBase.Add(time.Duration(i)*time.Second)))
+	}
+	doc, err := s.describe(s.cluster(events, podFixture()), DescribeInput{Verbosity: "full", Resource: "pods", Name: "web-1", Namespace: "prod"})
+	s.Require().NoError(err)
+	got := doc["events"].([]any)
+	s.Require().Len(got, MaxDescribeEvents)
+	s.Equal("e005", got[0].(map[string]any)["metadata"].(map[string]any)["name"])
 }

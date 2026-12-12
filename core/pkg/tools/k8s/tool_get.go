@@ -129,6 +129,11 @@ func (s *server) getList(ctx context.Context, res Resource, namespace string, in
 	if err != nil {
 		return nil, nil, err
 	}
+	if v == VerbosityStandard {
+		if table, err = CollapseEventTable(table); err != nil {
+			return nil, nil, err
+		}
+	}
 	var warnings []string
 	if w := truncateTable(table); w != "" {
 		warnings = append(warnings, w)

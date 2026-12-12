@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -266,23 +267,70 @@ func (s *yamlSuite) TestCapDepthLists() {
 	s.Equal(map[string]any{"c": map[string]any{"list": "<3 items>"}}, a["b"])
 }
 
-func (s *yamlSuite) TestTrimPodStatusOmission() {
-	status := func() map[string]any {
-		return map[string]any{"status": map[string]any{
-			"containerStatuses":          []any{map[string]any{"name": "a"}},
-			"initContainerStatuses":      []any{map[string]any{"name": "i"}},
-			"ephemeralContainerStatuses": []any{map[string]any{"name": "e"}},
-			"conditions":                 []any{map[string]any{"type": "Ready"}},
-		}}
+func podContainersDoc() map[string]any {
+	list := func(name string) []any { return []any{map[string]any{"name": name}} }
+	return map[string]any{
+		"spec": map[string]any{
+			"containers": list("a"), "initContainers": list("i"), "ephemeralContainers": list("e"),
+			"nodeName": "n1",
+		},
+		"status": map[string]any{
+			"containerStatuses": list("a"), "initContainerStatuses": list("i"), "ephemeralContainerStatuses": list("e"),
+			"conditions": []any{map[string]any{"type": "Ready"}},
+		},
 	}
-	got := trimForSummary(status(), true)["status"].(map[string]any)
-	s.ElementsMatch([]string{"conditions", "ephemeralContainerStatuses"}, keysOf(got))
+}
 
-	got = trimForSummary(status(), false)["status"].(map[string]any)
-	s.Contains(got, "containerStatuses")
-	s.Contains(got, "initContainerStatuses")
+func (s *yamlSuite) TestTrimPodContainerRemoval() {
+	got := trimForSummary(podContainersDoc(), true)
+	s.ElementsMatch([]string{"nodeName"}, keysOf(got["spec"].(map[string]any)))
+	s.ElementsMatch([]string{"conditions"}, keysOf(got["status"].(map[string]any)))
 
-	s.Equal(map[string]any{"kind": "Pod"}, trimForSummary(map[string]any{"kind": "Pod"}, true), "no status map is fine")
+	kept := trimForSummary(podContainersDoc(), false)
+	s.Len(kept["spec"], 4)
+	s.Len(kept["status"], 4)
+
+	s.Equal(map[string]any{"kind": "Pod"}, trimForSummary(map[string]any{"kind": "Pod"}, true), "no spec or status map is fine")
+	s.Equal(map[string]any{"spec": "x"}, trimForSummary(map[string]any{"spec": "x"}, true), "a non-map spec is kept")
+}
+
+func (s *yamlSuite) TestTrimPodContainerRemovalIdempotentAndPure() {
+	in := podContainersDoc()
+	once := trimForSummary(in, true)
+	s.Equal(podContainersDoc(), in, "input not mutated")
+	s.Equal(once, trimForSummary(once, true))
+}
+
+func (s *yamlSuite) TestFormatOrderedListedKeysFirstThenAlphabetical() {
+	doc := map[string]any{"zeta": "z", "alpha": "a", "events": []any{"e"}, "summary": "s", "object": map[string]any{"k": "v"}}
+	out, err := FormatOrdered(doc, []string{"summary", "object", "missing", "events"})
+	s.Require().NoError(err)
+	s.Equal("summary: s\nobject:\n  k: v\nevents:\n- e\nalpha: a\nzeta: z\n", out)
+}
+
+func (s *yamlSuite) TestFormatOrderedEmptyOrderEqualsFormatValue() {
+	doc := deployment7Fixture().Object
+	want, err := FormatValue(doc)
+	s.Require().NoError(err)
+	for _, order := range [][]string{nil, {}} {
+		got, err := FormatOrdered(doc, order)
+		s.Require().NoError(err)
+		s.Equal(want, got)
+	}
+	keys := keysOf(doc)
+	sort.Strings(keys)
+	got, err := FormatOrdered(doc, keys)
+	s.Require().NoError(err)
+	s.Equal(want, got, "the alphabetical order equals FormatValue")
+}
+
+func (s *yamlSuite) TestFormatOrderedErrors() {
+	_, err := FormatOrdered(nil, nil)
+	s.ErrorContains(err, "document is nil")
+	_, err = FormatOrdered(map[string]any{"a": 1}, []string{"a", "a"})
+	s.ErrorContains(err, "duplicate")
+	_, err = FormatOrdered(map[string]any{"a": make(chan int)}, []string{"a"})
+	s.ErrorContains(err, "marshaling YAML")
 }
 
 func (s *yamlSuite) TestTrimKeepsDeploymentStatusReadable() {

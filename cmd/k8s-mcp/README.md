@@ -11,10 +11,10 @@ Every tool requires `verbosity`: `minimal`, `standard` or `full`.
 | `api_versions` | API group/versions served by the cluster (TSV) |
 | `api_resources` | API resources, filterable by `apiGroup`, `namespaced`, `verbs` (TSV) |
 | `get` | A list as TSV (`labelSelector`, `fieldSelector`, `limit`, at most 1000 rows) or one object by `name` as YAML |
-| `describe` | One object as structured YAML: summary header, object, owner references, pod container statuses, events. `standard` is a summary, `full` is the complete object (see [describe output](#describe-output)) |
+| `describe` | One object as structured YAML: summary header, object, owner references, pod containers, events. `standard` is a summary, `full` is the complete object (see [describe output](#describe-output)) |
 | `explain` | Resource schema or a dotted `fieldPath` from the OpenAPI v3 document (YAML) |
 | `logs` | Pod logs as text, at most 1 MiB; `container` (required for multi-container pods), `previous`, `tailLines`, `sinceSeconds`, `timestamps` |
-| `top` | Node or pod CPU/memory from `metrics.k8s.io` (TSV); needs metrics-server |
+| `top` | Node or pod CPU/memory from `metrics.k8s.io` (TSV), optional `sortBy`; needs metrics-server (see [top output](#top-output)) |
 
 Namespaced resources need `namespace` (or `allNamespaces` for lists); the kubeconfig namespace is never used. Secret `data`/`stringData` values are always redacted. Pod logs are returned verbatim and may contain secrets.
 
@@ -23,10 +23,10 @@ Namespaced resources need `namespace` (or `allNamespaces` for lists); the kubeco
 `describe` returns structured YAML whose size depends on `verbosity`:
 
 - `minimal`: identity and owner references only.
-- `standard`: a **summary**, not the whole object. It has a `summary` header, a trimmed `object`, `ownerReferences`, `containerStatuses` (Pods) and `events`.
-- `full`: the **complete object** (managedFields and the last-applied annotation are still removed, Secret values are still redacted), with complete container status entries and events.
+- `standard`: a **summary**, not the whole object. Top-level keys appear in this fixed order, the one-glance answer first: `summary`, `object`, `ownerReferences`, `containerStatuses` (Pods), `events`. Absent keys are skipped.
+- `full`: the **complete object** (managedFields and the last-applied annotation are still removed, Secret values are still redacted), with complete container status entries and every event, keys in alphabetical order.
 
-The `standard` summary is built from two kind-agnostic mechanisms, with no per-kind field mapping:
+The `standard` output has four parts. The only kind-specific code is the core v1 Pod container view (3); the rest is driven by column names or values:
 
 1. `summary` is an ordered list of single-key maps, one per column of the object's server-side Table (the columns `kubectl get -o wide` shows, and the declared printer columns for CRDs), in the server's column order, without the `Name` column. Cells are strings.
 
@@ -37,21 +37,37 @@ The `standard` summary is built from two kind-agnostic mechanisms, with no per-k
    - Containers: app,sidecar
    ```
 
-2. `object` is trimmed: every `annotations` map is removed at every depth, and maps and lists nested deeper than `MaxDescribeDepth` (3, counted in map keys from the root; lists add no depth) are replaced by `<N fields>` or `<N items>` placeholders (for example `containers: <7 items>`). Scalars, empty maps and empty lists are kept. For Pods, `object.status.containerStatuses` and `initContainerStatuses` are omitted because the top-level `containerStatuses` block carries them; `status.ephemeralContainerStatuses` stays in `object` (the block does not render it) and is subject to the depth cap.
+2. `object` is trimmed: every `annotations` map is removed at every depth, and maps and lists nested deeper than `MaxDescribeDepth` (3, counted in map keys from the root; lists add no depth) are replaced by `<N fields>` or `<N items>` placeholders (for example `containers: <7 items>`). Scalars, empty maps and empty lists are kept. For Pods, `object.spec.containers`, `initContainers`, `ephemeralContainers` and `object.status.containerStatuses`, `initContainerStatuses`, `ephemeralContainerStatuses` are omitted from `object`; the top-level `containerStatuses` list replaces them.
 
-Consequences: a Pod's `resources.limits` and `valueFrom` show as placeholders, a CRD field literally named `annotations` is dropped, and wide shallow content is not shortened. Use `verbosity=full` for the complete object.
+3. `containerStatuses` (Pods only) has one short entry per container, in the order init, regular, ephemeral. Each entry merges the container spec with its status: `name`, `image`, `type` (`init`, `sidecar` for an init container with `restartPolicy: Always`, `ephemeral`; absent for regular containers), `ready`, `restartCount`, `state`, `lastState`, `requests` and `limits`. A container without a status yet (Pending Pod) still has an entry without the status keys. `state` and `lastState` are one-line strings such as `running startedAt=2026-12-10T09:00:00Z` or `terminated reason=Error exitCode=1 finishedAt=...`; `requests` and `limits` are strings such as `cpu=100m memory=128Mi`. Args, ports, probes, env, mounts, security contexts, `containerID`, `imageID`, `started` and the state `message` are not shown; use `full`.
+
+4. `events` are collapsed: events of the object with the same namespace, type, reason and message are one entry with `count` (the sum), `firstTimestamp` and `lastTimestamp` (the newest). At most 100 groups (the newest) are kept. `full` lists every raw event.
+
+Consequences: a CRD field literally named `annotations` is dropped, and wide shallow content is not shortened. Use `verbosity=full` for the complete object.
 
 `standard` makes one extra API request (the Table of the object, selected by `metadata.name`). If it fails (aggregated API without Table support, missing `list` permission, no or several matching rows, a row for another object), `describe` still succeeds, omits `summary` and adds a content block `# warning: summary unavailable: <reason>`. A cancelled or timed-out request fails the call. `minimal` and `full` make no Table request.
+
+## top output
+
+`top` reads `metrics.k8s.io/v1beta1`. At `standard` memory is shown in Mi (Gi from 1 Gi, Ki below 1 Mi, for example `414Mi`, `1.5Gi`); `full` shows the exact binary quantity (`423784Ki`). CPU is in millicores.
+
+- `top nodes` at `standard` and `full` (`standard` columns: `NAME`, `CPU(cores)`, `CPU%`, `MEMORY(bytes)`, `MEMORY%`; `full` columns: `NAME`, `CPU(cores)`, `CPU%`, `MEMORY(bytes)`, `MEMORY%`, `TIMESTAMP`, `WINDOW`). Percentages are relative to node `status.allocatable` (truncated to a whole number) and need one extra node request. If allocatable cannot be read (for example Forbidden), the call still succeeds at `standard` and `full`, the percentage cells are empty and a `# warning: node allocatable unavailable: <reason>` block is added. A cancelled request or an unparsable quantity still fails the call. `minimal` makes no node request and shows no percentages or warning.
+- `sortBy` (optional): `name` (default, namespace then name), `cpu` or `memory` (highest usage first; a pod's usage is the sum over its containers). Sorting happens before the 1000-row cut, so the cut keeps the heaviest rows. `sortBy` applies to lists only: it is rejected together with a `name` input, and a value other than the three is rejected, both as an invalid argument before any API call.
+
+## get events
+
+Listing events (a Table with the columns Last Seen, Type, Reason, Object, Message, First Seen and Count) at `standard` collapses rows with the same namespace, type, reason, object and message into one row and shows `LAST SEEN, TYPE, REASON, OBJECT, MESSAGE, FIRST SEEN, COUNT`: `COUNT` is the sum, `LAST SEEN` the smallest and `FIRST SEEN` the largest parsable age. Ages are compared from the kubectl age text, so they can be off by one display unit; counts are exact. Collapse is per page, before the row cap. `minimal` and `full` list every row.
 
 ### Measuring the reduction on a real cluster
 
 This is a manual step, not part of the tests.
 
 1. Start `k8s-mcp --kubeconfig <file> --context <ctx> --listen 127.0.0.1:8080`.
-2. With any MCP client (for example the MCP Inspector), call `describe` with `resource=deployments`, `name=<deployment>`, `namespace=<ns>` at `full` and at `standard`.
-3. Count the lines of the first content block of each result (`wc -l`) and compare. The estimate for a Deployment with 7 containers and 8 volumes is about 300 lines down to roughly 60-80; record the actual counts.
-4. Repeat for one Pod, one CRD instance and one Secret; confirm the Secret shows only `<redacted>` values.
-5. Note any `# warning: summary unavailable` blocks and their reason.
+2. With any MCP client (for example the MCP Inspector), call `describe` on a pod of Deployment `platform-infrastructure/stargate-dev` (7 containers) at `standard` and at `full`. Count the lines of the first content block of each result (`wc -l`). Before the operator-output sprint `standard` was about 420 lines; record the actual counts. The hermetic fixture (a 10-container Pod with 12 events) goes from 540 to 127 lines, but that is a fixture figure, not a measurement of your pod; if the real pod stays above about 200 lines, the remaining cost is `status.conditions`, labels and `spec` scalars.
+3. Call `top` for `nodes`, and for `pods` (`sortBy=memory`, one namespace) at `standard`; confirm Mi/Gi values and the node percentages.
+4. Call `get` with `resource=events` for the namespace at `standard` and at `full`; record the row counts.
+5. Also try one Deployment, one CRD instance and one Secret (the Secret shows only `<redacted>` values).
+6. Note any `# warning: ` blocks (summary unavailable, node allocatable unavailable) and their reasons.
 
 ## Installation
 
