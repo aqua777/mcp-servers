@@ -231,10 +231,10 @@ func (s *getSuite) eventsCluster(table *metav1.Table) *fakeCluster {
 
 func (s *getSuite) TestEventTableCollapsedAtStandard() {
 	out := s.text(s.eventsCluster(eventTable()), GetInput{Verbosity: "standard", Resource: "events", Namespace: "prod"})
-	s.Equal("LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT\n"+
-		"2m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t3h\t10\n"+
-		"5m\tNormal\tPulled\tpod/web-1\tContainer image pulled\t3h\t1\n"+
-		"3h\tNormal\tScheduled\tpod/web-1\tAssigned prod/web-1 to n1\t3h\t1\n", out)
+	s.Equal("LAST SEEN\tTYPE\tREASON\tOBJECT\tFIRST SEEN\tCOUNT\tMESSAGE\n"+
+		"2m\tWarning\tBackOff\tpod/web-1\t3h\t10\tBack-off restarting failed container\n"+
+		"5m\tNormal\tPulled\tpod/web-1\t3h\t1\tContainer image pulled\n"+
+		"3h\tNormal\tScheduled\tpod/web-1\t3h\t1\tAssigned prod/web-1 to n1\n", out)
 }
 
 func (s *getSuite) TestEventTableNotCollapsedAtMinimalAndFull() {
@@ -245,6 +245,15 @@ func (s *getSuite) TestEventTableNotCollapsedAtMinimalAndFull() {
 	s.True(strings.HasPrefix(full, "LAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT\tNAME\n"), full)
 }
 
+func (s *getSuite) TestEventTableTabInMessageStaysInLastCell() {
+	t := &metav1.Table{ColumnDefinitions: eventColumnDefinitions(), Rows: []metav1.TableRow{
+		eventRow("prod", "e1", "1m", "Warning", "R", "pod/a", "a\tb", "2m", int64(1)),
+	}}
+	out := s.text(s.eventsCluster(t), GetInput{Verbosity: "standard", Resource: "events", Namespace: "prod"})
+	s.Equal("LAST SEEN\tTYPE\tREASON\tOBJECT\tFIRST SEEN\tCOUNT\tMESSAGE\n"+
+		"1m\tWarning\tR\tpod/a\t2m\t1\ta\\tb\n", out)
+}
+
 func (s *getSuite) TestEventTableAllNamespacesGroupsPerNamespace() {
 	t := eventTable()
 	t.Rows = append(t.Rows, eventRow("dev", "d1", "1m", "Warning", "BackOff", "pod/web-1", "Back-off restarting failed container", "1h", int64(2)))
@@ -252,9 +261,9 @@ func (s *getSuite) TestEventTableAllNamespacesGroupsPerNamespace() {
 	out := s.text(newGetCluster(tc), GetInput{Verbosity: "standard", Resource: "events", AllNamespaces: true})
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	s.Require().Len(lines, 5)
-	s.Equal("NAMESPACE\tLAST SEEN\tTYPE\tREASON\tOBJECT\tMESSAGE\tFIRST SEEN\tCOUNT", lines[0])
-	s.Equal("prod\t2m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t3h\t10", lines[1])
-	s.Equal("dev\t1m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t1h\t2", lines[4])
+	s.Equal("NAMESPACE\tLAST SEEN\tTYPE\tREASON\tOBJECT\tFIRST SEEN\tCOUNT\tMESSAGE", lines[0])
+	s.Equal("prod\t2m\tWarning\tBackOff\tpod/web-1\t3h\t10\tBack-off restarting failed container", lines[1])
+	s.Equal("dev\t1m\tWarning\tBackOff\tpod/web-1\t1h\t2\tBack-off restarting failed container", lines[4])
 }
 
 func (s *getSuite) TestEventTableTruncationStillWarns() {
@@ -278,4 +287,120 @@ func (s *getSuite) TestEventTableShortRowFails() {
 func (s *getSuite) TestPodTableUnchangedAtStandardByCollapse() {
 	s.Equal("NAME\tREADY\tSTATUS\tRESTARTS\tAGE\nweb-1\t1/1\tRunning\t0\t3d\n",
 		s.text(newGetCluster(podTables()), GetInput{Verbosity: "standard", Resource: "pods", Namespace: "prod"}))
+}
+
+func (s *getSuite) TestPropertyCases() { runPropertyCases(s.T(), getPropertyCases()) }
+
+// getPropertyCases returns the behavior cases of every get input property.
+func getPropertyCases() []propertyCase {
+	list := func(in GetInput) GetInput {
+		if in.Verbosity == "" {
+			in.Verbosity = "minimal"
+		}
+		if in.Resource == "" {
+			in.Resource = "pods"
+		}
+		return in
+	}
+	rejectExact := func(property, scenario string, want error, in GetInput) propertyCase {
+		return rejectionCaseOf(ToolGet, property, scenario, func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			_, err := s.call(newGetCluster(podTables(), s.objects()...), in)
+			s.ErrorIs(err, want)
+		})
+	}
+	reject := func(property, scenario string, want error, in GetInput) propertyCase {
+		return rejectExact(property, scenario, want, list(in))
+	}
+	return []propertyCase{
+		effectCaseOf(ToolGet, "verbosity", "minimal, standard and full change the list columns", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			c := newGetCluster(podTables())
+			s.Equal("NAME\nweb-1\n", s.text(c, list(GetInput{Namespace: "prod"})))
+			s.Equal("NAME\tREADY\tSTATUS\tRESTARTS\tAGE\nweb-1\t1/1\tRunning\t0\t3d\n", s.text(c, list(GetInput{Verbosity: "standard", Namespace: "prod"})))
+			s.Equal("NAME\tREADY\tSTATUS\tRESTARTS\tAGE\tIP\tNODE\nweb-1\t1/1\tRunning\t0\t3d\t10.0.0.5\tn1\n", s.text(c, list(GetInput{Verbosity: "full", Namespace: "prod"})))
+		}),
+		effectCaseOf(ToolGet, "verbosity", "minimal and full change the object shape", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			c := newGetCluster(podTables(), s.objects()...)
+			one := GetInput{Resource: "pod", Name: "web-1", Namespace: "prod"}
+			one.Verbosity = "minimal"
+			s.NotContains(s.text(c, one), "nodeName")
+			one.Verbosity = "full"
+			s.Contains(s.text(c, one), "nodeName: n1")
+		}),
+		reject("verbosity", "unknown value", ErrInvalidVerbosity, GetInput{Verbosity: "loud", Namespace: "prod"}),
+		rejectExact("verbosity", "empty value", ErrInvalidVerbosity, GetInput{Resource: "pods", Namespace: "prod"}),
+		effectCaseOf(ToolGet, "resource", "plural, singular and short name resolve to the same GVR", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			c := newGetCluster(tc)
+			for _, name := range []string{"pods", "pod", "po"} {
+				s.text(c, list(GetInput{Resource: name, Namespace: "prod"}))
+			}
+			s.Require().Len(tc.calls, 3)
+			for _, call := range tc.calls {
+				s.Equal(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, call.gvr)
+			}
+		}),
+		rejectExact("resource", "empty", ErrInvalidArgument, GetInput{Verbosity: "minimal", Namespace: "prod"}),
+		reject("resource", "unknown", ErrUnknownResource, GetInput{Resource: "gadgets", Namespace: "prod"}),
+		effectCaseOf(ToolGet, "name", "returns the YAML of one object", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			c := newGetCluster(podTables(), s.objects()...)
+			s.Equal("apiVersion: v1\nkind: Node\nmetadata:\n  name: n1\n", s.text(c, GetInput{Verbosity: "minimal", Resource: "node", Name: "n1"}))
+		}),
+		reject("name", "with labelSelector", ErrInvalidArgument, GetInput{Name: "web-1", Namespace: "prod", LabelSelector: "a=b"}),
+		reject("name", "with fieldSelector", ErrInvalidArgument, GetInput{Name: "web-1", Namespace: "prod", FieldSelector: "a=b"}),
+		reject("name", "with limit", ErrInvalidArgument, GetInput{Name: "web-1", Namespace: "prod", Limit: 5}),
+		reject("name", "with allNamespaces", ErrInvalidArgument, GetInput{Name: "web-1", AllNamespaces: true}),
+		effectCaseOf(ToolGet, "namespace", "reaches the Table call and selects the object", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			c := newGetCluster(tc, s.objects()...)
+			s.text(c, list(GetInput{Namespace: "prod"}))
+			s.Equal("prod", tc.calls[0].namespace)
+			s.Contains(s.text(c, GetInput{Verbosity: "full", Resource: "pod", Name: "web-1", Namespace: "prod"}), "nodeName: n1")
+			_, err := s.call(c, GetInput{Verbosity: "full", Resource: "pod", Name: "web-1", Namespace: "dev"})
+			s.True(apierrors.IsNotFound(err), "%v", err)
+		}),
+		reject("namespace", "namespaced list without namespace or allNamespaces", ErrScope, GetInput{}),
+		reject("namespace", "together with allNamespaces", ErrScope, GetInput{Namespace: "prod", AllNamespaces: true}),
+		reject("namespace", "on a cluster-scoped resource", ErrScope, GetInput{Resource: "nodes", Namespace: "prod"}),
+		effectCaseOf(ToolGet, "allNamespaces", "adds NAMESPACE and queries the empty namespace", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			s.Equal("NAMESPACE\tNAME\ndev\tweb-2\nprod\tweb-1\n", s.text(newGetCluster(tc), list(GetInput{AllNamespaces: true})))
+			s.Equal("", tc.calls[0].namespace)
+		}),
+		reject("allNamespaces", "with namespace", ErrScope, GetInput{Namespace: "prod", AllNamespaces: true}),
+		reject("allNamespaces", "with name", ErrInvalidArgument, GetInput{Name: "web-1", AllNamespaces: true}),
+		reject("allNamespaces", "on a cluster-scoped resource", ErrScope, GetInput{Resource: "nodes", AllNamespaces: true}),
+		effectCaseOf(ToolGet, "labelSelector", "appears in ListOptions", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			s.text(newGetCluster(tc), list(GetInput{Namespace: "prod", LabelSelector: "app=web"}))
+			s.Equal(metav1.ListOptions{LabelSelector: "app=web"}, tc.calls[0].opts)
+		}),
+		reject("labelSelector", "with name", ErrInvalidArgument, GetInput{Name: "web-1", Namespace: "prod", LabelSelector: "a=b"}),
+		effectCaseOf(ToolGet, "fieldSelector", "appears in ListOptions", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			s.text(newGetCluster(tc), list(GetInput{Namespace: "prod", FieldSelector: "status.phase=Running"}))
+			s.Equal(metav1.ListOptions{FieldSelector: "status.phase=Running"}, tc.calls[0].opts)
+		}),
+		reject("fieldSelector", "with name", ErrInvalidArgument, GetInput{Name: "web-1", Namespace: "prod", FieldSelector: "a=b"}),
+		effectCaseOf(ToolGet, "limit", "appears in ListOptions.Limit and a Continue token warns", func(t *testing.T) {
+			s := suiteFor(t, &getSuite{})
+			tc := podTables()
+			tc.tables["prod"].Continue = "next"
+			res, err := s.call(newGetCluster(tc), list(GetInput{Namespace: "prod", Limit: 1}))
+			s.Require().NoError(err)
+			s.Equal(int64(1), tc.calls[0].opts.Limit)
+			s.Require().Len(res.Content, 2)
+			s.Contains(resultText(t, res, 1), "more rows exist")
+		}),
+		reject("limit", "negative", ErrInvalidArgument, GetInput{Namespace: "prod", Limit: -1}),
+		reject("limit", "above the 1000 cap", ErrInvalidArgument, GetInput{Namespace: "prod", Limit: MaxListRows + 1}),
+	}
 }

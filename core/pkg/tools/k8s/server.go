@@ -23,7 +23,7 @@ const (
 
 const (
 	serverName    = "mcp-k8s"
-	serverVersion = "1.0.0"
+	serverVersion = "1.1.0"
 )
 
 // warningPrefix marks non-fatal condition blocks in a tool result.
@@ -91,19 +91,19 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolGet,
-		Description: "Get Kubernetes objects (kubectl get): a list as TSV, or one object by name as YAML with Secret values redacted",
+		Description: "Get Kubernetes objects (kubectl get): a list as TSV (at most 1000 rows, with a truncation warning; at standard, repeated events are collapsed into counts), or one object by name as YAML with Secret values redacted. Lists of namespaced resources need namespace or allNamespaces; selectors and limit apply to lists only.",
 	}, s.handleGet)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolDescribe,
-		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML. standard is a summary, in this order: a summary header from the server's printer columns, the object trimmed (no annotations, deep spec content shown as placeholders such as <7 items>), owner references, pod containers (one short entry per container merging spec and status), and events with repeats collapsed into counts. full returns the complete object with every container and event. minimal returns identity and owner references. Secret values are always redacted.",
+		Description: "Describe one Kubernetes object (kubectl describe) as structured YAML. standard is a summary, in this order: a summary header from the server's printer columns, the object trimmed (no annotations, pod volumes listed by name and type, deep spec content shown as placeholders such as <7 items>), owner references, pod containers (one short entry per container merging spec and status, resources in Mi/Gi or cores), and events with repeats collapsed into counts. full returns the complete object with every container and event. minimal returns identity and owner references. Secret values are always redacted.",
 	}, s.handleDescribe)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolExplain,
-		Description: "Explain a resource schema or a dotted field path (kubectl explain) from the cluster OpenAPI v3 document as YAML",
+		Description: "Explain a resource schema or a dotted field path (kubectl explain) from the cluster OpenAPI v3 document (Kubernetes 1.27 or later) as YAML: minimal lists field types, standard adds descriptions and required fields, full expands nested fields to depth 10.",
 	}, s.handleExplain)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolAPIResource,
-		Description: "List the API resources served by the cluster (kubectl api-resources) as TSV, with optional apiGroup, namespaced and verbs filters",
+		Description: "List the API resources served by the cluster (kubectl api-resources) as TSV, with optional apiGroup, namespaced and verbs filters; subresources are excluded and the core group is listed only when apiGroup is omitted.",
 	}, s.handleAPIResources)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolAPIVersions,
@@ -111,11 +111,11 @@ func NewServerWithLog(cluster Cluster, oplog *OperationLog) (*mcp.Server, error)
 	}, s.handleAPIVersions)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolLogs,
-		Description: "Read pod logs (kubectl logs) as text, at most 1 MiB, with optional tailLines, sinceSeconds, previous and timestamps; logs are not redacted",
+		Description: "Read pod logs (kubectl logs) as text, at most 1 MiB, from one container (container is required when the pod has several; init containers count), with optional tailLines, sinceSeconds, previous and timestamps. standard and full add a metadata block; an empty result carries a warning block explaining why. Logs are not redacted.",
 	}, s.handleLogs)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolTop,
-		Description: "Show node or pod CPU and memory usage (kubectl top) from metrics.k8s.io as TSV. Memory is shown in Mi/Gi at standard; nodes include CPU% and MEMORY% of allocatable. Optional sortBy (name, cpu, memory) orders lists, highest usage first for cpu and memory.",
+		Description: "Show node or pod CPU and memory usage (kubectl top) from metrics.k8s.io as TSV. Memory is shown in Mi/Gi at standard; nodes include CPU% and MEMORY% of allocatable. Lists are ordered by sortBy: cpu (default, highest first), memory (highest first) or name. Pod lists return at most 100 pods and node lists at most 1000, with a truncation warning; limit asks for fewer. name addresses one node or one pod (pods also need namespace).",
 	}, s.handleTop)
 	return srv, nil
 }

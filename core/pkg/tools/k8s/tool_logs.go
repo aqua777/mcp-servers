@@ -27,9 +27,9 @@ type LogsInput struct {
 	Container string `json:"container,omitempty" jsonschema:"Container name; required for multi-container pods"`
 	Previous  bool   `json:"previous,omitempty" jsonschema:"Logs of the previous container instance"`
 	// TailLines: 0 means not set (no tail restriction). Must be >= 0.
-	TailLines int64 `json:"tailLines,omitempty" jsonschema:"Only the last N lines"`
+	TailLines int64 `json:"tailLines,omitempty" jsonschema:"Only the last N lines (N >= 0; omit for all)"`
 	// SinceSeconds: 0 means not set. Must be >= 0.
-	SinceSeconds int64 `json:"sinceSeconds,omitempty" jsonschema:"Only logs newer than N seconds"`
+	SinceSeconds int64 `json:"sinceSeconds,omitempty" jsonschema:"Only logs newer than N seconds (N >= 0; omit for all)"`
 	Timestamps   bool  `json:"timestamps,omitempty" jsonschema:"Prefix each line with its RFC3339 timestamp"`
 }
 
@@ -41,7 +41,9 @@ type LogsInput struct {
 //	standard: + YAML block {namespace, pod, container, bytes, truncated}
 //	full:     standard + {previous, tailLines, sinceSeconds, timestamps}
 //
-// Logs are application output and are not redacted.
+// A read that returns zero bytes adds the warning block built by
+// emptyLogNote at every verbosity, after the metadata block. Logs are
+// application output and are not redacted.
 //
 // Raises:
 //
@@ -77,6 +79,9 @@ func (s *server) handleLogs(ctx context.Context, _ *mcp.CallToolRequest, in Logs
 	if truncated {
 		warnings = append(warnings, logTruncationWarning)
 	}
+	if len(text) == 0 {
+		warnings = append(warnings, emptyLogNote(in, container))
+	}
 	res := textResult(string(text), warnings...)
 	if v == VerbosityMinimal {
 		return res, nil, nil
@@ -87,6 +92,27 @@ func (s *server) handleLogs(ctx context.Context, _ *mcp.CallToolRequest, in Logs
 	}
 	res.Content = slices.Insert(res.Content, 1, mcp.Content(&mcp.TextContent{Text: meta}))
 	return res, nil, nil
+}
+
+// emptyLogNote builds the text of the warning block for a log read that
+// returned zero bytes (without the "# warning: " prefix, which textResult
+// adds). tailLines is not mentioned: it cannot make a non-empty log empty.
+func emptyLogNote(in LogsInput, container string) string {
+	note := fmt.Sprintf("no log output: container %q of pod %q wrote nothing to stdout or stderr", container, in.Pod)
+	if in.SinceSeconds > 0 {
+		note += fmt.Sprintf(" in the last %d seconds", in.SinceSeconds)
+	}
+	if in.Previous {
+		note += " in its previous instance"
+	}
+	note += "; it may log to a file or another destination, or may not have logged yet"
+	if in.SinceSeconds > 0 {
+		note += "; try a larger sinceSeconds or omit it"
+	}
+	if !in.Previous {
+		note += "; for a restarted container try previous=true"
+	}
+	return note
 }
 
 // validateLogsInput rejects empty identifiers and negative counters.

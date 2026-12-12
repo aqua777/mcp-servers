@@ -129,3 +129,52 @@ func (s *apiResourcesSuite) TestThroughMCP() {
 	s.False(res.IsError)
 	s.Equal("NAME\ndeployments\n", resultText(s.T(), res, 0))
 }
+
+func (s *apiResourcesSuite) TestPropertyCases() { runPropertyCases(s.T(), apiResourcesPropertyCases()) }
+
+// apiResourcesPropertyCases returns the behavior cases of every api_resources input property.
+func apiResourcesPropertyCases() []propertyCase {
+	yes, no := true, false
+	rows := func(s *apiResourcesSuite, in APIResourcesInput) string {
+		in.Verbosity = "minimal"
+		return s.text(in)
+	}
+	reject := func(property, scenario string, in APIResourcesInput, want error) propertyCase {
+		return rejectionCaseOf(ToolAPIResource, property, scenario, func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			_, err := s.call(newResourcesDiscovery(resourceFixture(), nil), in)
+			s.ErrorIs(err, want)
+		})
+	}
+	return []propertyCase{
+		effectCaseOf(ToolAPIResource, "verbosity", "columns per level", func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			header := func(v string) string { return strings.SplitN(s.text(APIResourcesInput{Verbosity: v}), "\n", 2)[0] }
+			s.Equal("NAME", header("minimal"))
+			s.Equal("NAME\tSHORTNAMES\tAPIVERSION\tNAMESPACED\tKIND", header("standard"))
+			s.Equal("NAME\tSHORTNAMES\tAPIVERSION\tNAMESPACED\tKIND\tVERBS\tCATEGORIES", header("full"))
+		}),
+		reject("verbosity", "unknown value", APIResourcesInput{Verbosity: "loud"}, ErrInvalidVerbosity),
+		reject("verbosity", "empty value", APIResourcesInput{}, ErrInvalidVerbosity),
+		effectCaseOf(ToolAPIResource, "apiGroup", "filters to the group; core is present only when omitted", func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			s.Equal("NAME\ndeployments\n", rows(s, APIResourcesInput{APIGroup: "apps"}))
+			s.NotContains(rows(s, APIResourcesInput{APIGroup: "apps"}), "pods")
+			s.Contains(rows(s, APIResourcesInput{}), "pods")
+		}),
+		effectCaseOf(ToolAPIResource, "namespaced", "true, false and unset give three row sets", func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			s.Equal("NAME\npods\ndeployments\nwidgets\n", rows(s, APIResourcesInput{Namespaced: &yes}))
+			s.Equal("NAME\nnodes\n", rows(s, APIResourcesInput{Namespaced: &no}))
+			s.Equal("NAME\nnodes\npods\ndeployments\nwidgets\n", rows(s, APIResourcesInput{}))
+		}),
+		effectCaseOf(ToolAPIResource, "verbs", "one verb and several verbs that must all be supported", func(t *testing.T) {
+			s := suiteFor(t, &apiResourcesSuite{})
+			s.Equal("NAME\npods\ndeployments\n", rows(s, APIResourcesInput{Verbs: []string{"delete"}}))
+			s.Equal("NAME\npods\ndeployments\n", rows(s, APIResourcesInput{Verbs: []string{"list", "delete"}}))
+			s.Equal("NAME\nnodes\npods\ndeployments\nwidgets\n", rows(s, APIResourcesInput{Verbs: []string{"get"}}))
+			s.Equal("NAME\n", rows(s, APIResourcesInput{Verbs: []string{"list", "patch"}}))
+		}),
+		reject("verbs", "empty entry", APIResourcesInput{Verbosity: "minimal", Verbs: []string{"get", ""}}, ErrInvalidArgument),
+	}
+}

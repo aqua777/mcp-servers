@@ -37,7 +37,7 @@ func (s *demoOperatorPhase3Suite) TestEventsCollapseInGetAndDescribe() {
 	rows := strings.Count(out, "\n") - 1
 	fmt.Printf("rows: %d (server: %d)\n", rows, len(eventTable().Rows))
 	s.Equal(3, rows)
-	s.Contains(out, "2m\tWarning\tBackOff\tpod/web-1\tBack-off restarting failed container\t3h\t10\n")
+	s.Contains(out, "2m\tWarning\tBackOff\tpod/web-1\t3h\t10\tBack-off restarting failed container\n")
 
 	out = s.call(cs, ToolGet, map[string]any{"verbosity": "full", "resource": "events", "namespace": "prod"})
 	fmt.Printf("--- get events full ---\nrows: %d\n", strings.Count(out, "\n")-1)

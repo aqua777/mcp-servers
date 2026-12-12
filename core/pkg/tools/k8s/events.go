@@ -108,8 +108,10 @@ type tableGroup struct {
 // (PartialObjectMetadata), with Count replaced by the int64 sum, Last Seen by
 // the smallest parsable age text and First Seen by the largest (E-rules). The
 // columns First Seen and Count are copied with Priority 0 so that
-// TableToTSV at standard shows them (resulting standard columns: LAST SEEN,
-// TYPE, REASON, OBJECT, MESSAGE, FIRST SEEN, COUNT); the input Table is not
+// TableToTSV at standard shows them. They are then moved to sit immediately
+// before Message, keeping the relative order of all other columns, and every
+// row's cells move with them (resulting standard columns: LAST SEEN, TYPE,
+// REASON, OBJECT, FIRST SEEN, COUNT, MESSAGE). The input Table is not
 // modified. Continue and other metadata are copied.
 //
 // Args:
@@ -156,6 +158,87 @@ func CollapseEventTable(table *metav1.Table) (*metav1.Table, error) {
 	out.Rows = make([]metav1.TableRow, 0, len(groups))
 	for _, g := range groups {
 		out.Rows = append(out.Rows, g.merged(cols))
+	}
+	return permuteColumns(&out, eventColumnOrder(cols, len(out.ColumnDefinitions)))
+}
+
+// eventColumnOrder returns the permutation of column indexes that places First
+// Seen and Count (in that order) immediately before Message and keeps every
+// other column in its original relative order.
+//
+// Args:
+//
+//	cols: eventColumns(table) of an event-shaped Table
+//	width: number of columns of the Table
+//
+// Returns:
+//
+//	order, where order[i] is the original index of the column placed at i;
+//	len(order) == width
+func eventColumnOrder(cols map[string]int, width int) []int {
+	first, count, message := cols[eventColFirstSeen], cols[eventColCount], cols[eventColMessage]
+	order := make([]int, 0, width)
+	for i := 0; i < width; i++ {
+		switch i {
+		case first, count:
+		case message:
+			order = append(order, first, count, message)
+		default:
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+// permuteColumns returns a copy of the Table whose column definitions and the
+// first len(order) cells of every row follow order. Cells beyond len(order)
+// keep their position after the permuted ones. The input is not modified.
+//
+// Args:
+//
+//	table: Table whose rows each have at least len(order) cells; must not be nil
+//	order: permutation from eventColumnOrder
+//
+// Returns:
+//
+//	the permuted Table
+//
+// Raises:
+//
+//	error: table is nil
+//	error: order is not a permutation of 0..len(order)-1
+//	error: a row has fewer cells than len(order) (message names the row index)
+func permuteColumns(table *metav1.Table, order []int) (*metav1.Table, error) {
+	if table == nil {
+		return nil, fmt.Errorf("events: table is nil")
+	}
+	seen := make([]bool, len(order))
+	for _, from := range order {
+		if from < 0 || from >= len(order) || seen[from] {
+			return nil, fmt.Errorf("events: column order %v is not a permutation of 0..%d", order, len(order)-1)
+		}
+		seen[from] = true
+	}
+	out := *table
+	if len(table.ColumnDefinitions) >= len(order) {
+		out.ColumnDefinitions = make([]metav1.TableColumnDefinition, len(table.ColumnDefinitions))
+		copy(out.ColumnDefinitions, table.ColumnDefinitions)
+		for i, from := range order {
+			out.ColumnDefinitions[i] = table.ColumnDefinitions[from]
+		}
+	}
+	out.Rows = make([]metav1.TableRow, len(table.Rows))
+	for r, row := range table.Rows {
+		if len(row.Cells) < len(order) {
+			return nil, fmt.Errorf("events: row %d has %d cells, order needs %d", r, len(row.Cells), len(order))
+		}
+		cells := make([]any, len(row.Cells))
+		copy(cells, row.Cells)
+		for i, from := range order {
+			cells[i] = row.Cells[from]
+		}
+		row.Cells = cells
+		out.Rows[r] = row
 	}
 	return &out, nil
 }

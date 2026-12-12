@@ -188,7 +188,12 @@ func annotations(obj map[string]any) map[string]any {
 // only sees the redacted copy.
 //
 //	minimal, full: identical to ShapeObject(obj, v)
-//	standard:      trimForSummary(ShapeObject(obj, v), isPod(obj))
+//	standard:      trimForSummary(ShapeObject(obj, v), isPod(obj)); for a
+//	               core v1 Pod spec.volumes becomes one "<name> (<type>)"
+//	               string per volume, and for every kind
+//	               object.metadata.ownerReferences is dropped (describe keeps
+//	               it as the top-level ownerReferences key); full keeps both
+//	               byte for byte
 //
 // The input object is never mutated.
 //
@@ -265,23 +270,42 @@ func FormatOrdered(doc map[string]any, order []string) (string, error) {
 }
 
 // trimForSummary returns a trimmed copy of an already redacted and shaped
-// object map. It is kind-agnostic, with one stated exception: when
-// podContainers is true (core v1 Pod) it deletes spec.containers,
-// spec.initContainers, spec.ephemeralContainers and status.containerStatuses,
-// status.initContainerStatuses, status.ephemeralContainerStatuses, which
-// describe renders in its own containerStatuses block.
+// object map. It is kind-agnostic, with one stated exception: when pod is true
+// (core v1 Pod) it applies two Pod-only steps.
 //
 // Steps, in order:
 //  1. every map-valued key named "annotations" is removed at every depth,
 //     including inside lists; a non-map value under that key is kept
-//  2. when podContainers, the six container keys above are removed
-//  3. the depth cap (see capDepth, MaxDescribeDepth)
+//  2. metadata.ownerReferences of the root is removed when it is a list, for
+//     every kind (describe renders it as the top-level ownerReferences key); a
+//     non-list value is kept
+//  3. when pod: spec.containers, spec.initContainers, spec.ephemeralContainers,
+//     status.containerStatuses, status.initContainerStatuses and
+//     status.ephemeralContainerStatuses are removed (describe renders them in
+//     its own containerStatuses block)
+//  4. when pod: spec.volumes, when it is a list, is replaced by
+//     compactVolumes(spec.volumes)
+//  5. the depth cap (see capDepth, MaxDescribeDepth)
 //
-// The function is idempotent for a fixed podContainers, does not mutate obj
-// and shares no mutable containers with it.
-func trimForSummary(obj map[string]any, podContainers bool) map[string]any {
+// The function is idempotent for a fixed pod, does not mutate obj and shares
+// no mutable containers with it.
+//
+// Args:
+//
+//	obj: redacted and shaped object map; must not be nil
+//	pod: true only for core v1 Pod
+//
+// Returns:
+//
+//	the trimmed copy
+func trimForSummary(obj map[string]any, pod bool) map[string]any {
 	out := dropAnnotations(obj).(map[string]any)
-	if podContainers {
+	if meta, ok := out["metadata"].(map[string]any); ok {
+		if _, isList := meta["ownerReferences"].([]any); isList {
+			delete(meta, "ownerReferences")
+		}
+	}
+	if pod {
 		for section, keys := range podContainerKeys {
 			m, ok := out[section].(map[string]any)
 			if !ok {
@@ -291,8 +315,71 @@ func trimForSummary(obj map[string]any, podContainers bool) map[string]any {
 				delete(m, k)
 			}
 		}
+		if spec, ok := out["spec"].(map[string]any); ok {
+			if volumes, isList := spec["volumes"].([]any); isList {
+				spec["volumes"] = compactVolumes(volumes)
+			}
+		}
 	}
 	return capDepth(out, 0).(map[string]any)
+}
+
+// compactVolumes returns one string per volume.
+//
+// A map element becomes volumeSummary(element). A non-map element (including a
+// string produced by an earlier pass) is kept unchanged, which makes the
+// function idempotent. The result is never nil; the order of the input is kept.
+//
+// Args:
+//
+//	volumes: the value of spec.volumes; may be empty
+//
+// Returns:
+//
+//	the compact list
+func compactVolumes(volumes []any) []any {
+	out := make([]any, len(volumes))
+	for i, volume := range volumes {
+		if m, ok := volume.(map[string]any); ok {
+			out[i] = volumeSummary(m)
+			continue
+		}
+		out[i] = volume
+	}
+	return out
+}
+
+// volumeSummary renders one volume map as "<name> (<types>)", where <types> is
+// the sorted list of all keys other than "name" joined with "," (a volume has
+// exactly one source key in practice, for example configMap, secret, projected,
+// emptyDir, persistentVolumeClaim, hostPath). A volume without a source key
+// renders as "<name>"; a volume without a string "name" uses "<unnamed>" as the
+// name. It never reads values below the source key, so no source detail (secret
+// names, claim names) is shown.
+//
+// Args:
+//
+//	volume: one element of spec.volumes
+//
+// Returns:
+//
+//	the summary text
+func volumeSummary(volume map[string]any) string {
+	name, ok := volume["name"].(string)
+	if !ok {
+		name = "<unnamed>"
+	}
+	types := make([]string, 0, len(volume))
+	for k := range volume {
+		if k != "name" {
+			types = append(types, k)
+		}
+	}
+	if len(types) == 0 {
+		return name
+	}
+	sort.Strings(types)
+	return name + " (" + strings.Join(types, ",") + ")"
 }
 
 // dropAnnotations returns a deep copy of value without any map-valued

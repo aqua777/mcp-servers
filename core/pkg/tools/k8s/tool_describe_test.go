@@ -155,6 +155,8 @@ func (s *describeSuite) TestStandardStatusesAndEvents() {
 	s.NotContains(object["spec"], "initContainers")
 	s.NotContains(object["status"], "containerStatuses")
 	s.NotContains(object["status"], "initContainerStatuses")
+	s.NotContains(object["metadata"], "ownerReferences", "owners are only the top-level key at standard")
+	s.Equal("web-abc", doc["ownerReferences"].([]any)[0].(map[string]any)["name"])
 }
 
 func (s *describeSuite) TestFullEmbedsCompleteEntries() {
@@ -251,7 +253,7 @@ func (s *describeSuite) TestErrors() {
 
 func (s *describeSuite) TestDescribeObjectRejectsObjectWithoutKind() {
 	_, err := describeObject(&unstructured.Unstructured{Object: map[string]any{}}, VerbosityStandard)
-	s.Error(err)
+	s.EqualError(err, "object lacks kind or apiVersion")
 }
 
 func (s *describeSuite) TestEventTimeFallbacks() {
@@ -520,6 +522,64 @@ func (s *describeSuite) TestDescribeQuantities() {
 	s.Equal("", describeQuantities(nil))
 	s.Equal("", describeQuantities(map[string]any{}))
 	s.Equal("pods=3", describeQuantities(map[string]any{"pods": int64(3)}))
+	s.Equal("cpu=11m ephemeral-storage=10Mi memory=22Mi",
+		describeQuantities(map[string]any{"memory": "22549999", "cpu": "11m", "ephemeral-storage": "10500k"}))
+	s.Equal("cpu=500m ephemeral-storage=1Gi memory=2Gi nvidia.com/gpu=1 pods=3",
+		describeQuantities(map[string]any{"pods": int64(3), "memory": "2Gi", "nvidia.com/gpu": "1", "cpu": "0.5", "ephemeral-storage": "1Gi"}))
+}
+
+func (s *describeSuite) TestStandardOpsPodVolumesOwnersAndQuantities() {
+	in := DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1", Namespace: "prod"}
+	c := newGetCluster(tableClient("prod", podTable7()), podOpsFixture())
+	c.core = eventsClient(nil, nil)
+	res, err := s.call(c, in)
+	s.Require().NoError(err)
+	text := resultText(s.T(), res, 0)
+
+	s.Len(yamlLines(text, "volumes"), 15)
+	s.Equal(1, strings.Count(text, "ownerReferences:"))
+	s.Contains(text, "\nownerReferences:\n")
+	s.NotContains(text, opsVolumeSecretMarker)
+	s.NotContains(text, opsVolumeClaimMarker)
+	s.Len(yamlLines(text, "labels"), 13, "12 labels are kept")
+	s.NotRegexp(`(requests|limits): .*\d{7}`, text)
+	s.Contains(text, "limits: cpu=500m ephemeral-storage=1Gi memory=2Gi\n")
+	s.Contains(text, "requests: cpu=11m ephemeral-storage=10Mi memory=22Mi\n")
+
+	var doc map[string]any
+	s.Require().NoError(yaml.Unmarshal([]byte(text), &doc))
+	object := doc["object"].(map[string]any)
+	s.NotContains(object["metadata"], "ownerReferences")
+	s.Equal("kube-api-access-x7k2p (projected)", object["spec"].(map[string]any)["volumes"].([]any)[0])
+
+	before, err := withOriginalVolumesAndOwners(podOpsFixture(), text)
+	s.Require().NoError(err)
+	s.GreaterOrEqual(countLines(before)-countLines(text), 30)
+}
+
+func (s *describeSuite) TestStandardDeploymentOwnersAndTemplateVolumes() {
+	dep := deployment7Fixture()
+	_ = unstructured.SetNestedSlice(dep.Object, []any{map[string]any{"apiVersion": "v1", "kind": "Namespace", "name": "prod", "uid": "u"}}, "metadata", "ownerReferences")
+	res, err := s.call(s.cluster(nil, dep), standardDeployment())
+	s.Require().NoError(err)
+	text := resultText(s.T(), res, 0)
+	s.Equal(1, strings.Count(text, "ownerReferences:"))
+	s.Contains(text, "\nownerReferences:\n")
+	s.Contains(text, "volumes: <8 items>")
+}
+
+func (s *describeSuite) TestFullKeepsVolumesAndBothOwnerReferences() {
+	in := DescribeInput{Verbosity: "full", Resource: "pods", Name: "web-1", Namespace: "prod"}
+	c := newGetCluster(tableClient("prod", podTable7()), podOpsFixture())
+	c.core = eventsClient(nil, nil)
+	doc, err := s.describe(c, in)
+	s.Require().NoError(err)
+	object := doc["object"].(map[string]any)
+	s.Contains(object["metadata"], "ownerReferences")
+	s.Contains(doc, "ownerReferences")
+	volumes := object["spec"].(map[string]any)["volumes"].([]any)
+	s.Len(volumes, 14)
+	s.Equal(map[string]any{"secretName": opsVolumeSecretMarker, "defaultMode": float64(420)}, volumes[2].(map[string]any)["secret"])
 }
 
 func (s *describeSuite) shaped(obj *unstructured.Unstructured) map[string]any {
@@ -745,4 +805,96 @@ func (s *describeSuite) TestFullCapsRawEventsKeepingNewest() {
 	got := doc["events"].([]any)
 	s.Require().Len(got, MaxDescribeEvents)
 	s.Equal("e005", got[0].(map[string]any)["metadata"].(map[string]any)["name"])
+}
+
+func (s *describeSuite) TestPropertyCases() { runPropertyCases(s.T(), describePropertyCases()) }
+
+// describePropertyCases returns the behavior cases of every describe input property.
+func describePropertyCases() []propertyCase {
+	pod := func(in DescribeInput) DescribeInput {
+		if in.Verbosity == "" {
+			in.Verbosity = "standard"
+		}
+		if in.Resource == "" {
+			in.Resource = "pods"
+		}
+		if in.Name == "" {
+			in.Name = "web-1"
+		}
+		if in.Namespace == "" {
+			in.Namespace = "prod"
+		}
+		return in
+	}
+	rejectExact := func(property, scenario string, want error, in DescribeInput) propertyCase {
+		return rejectionCaseOf(ToolDescribe, property, scenario, func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			_, err := s.call(s.cluster(s.podEvents(), podFixture()), in)
+			s.ErrorIs(err, want)
+		})
+	}
+	reject := func(property, scenario string, want error, in DescribeInput) propertyCase {
+		return rejectExact(property, scenario, want, pod(in))
+	}
+	podDoc := func(s *describeSuite, in DescribeInput) map[string]any {
+		doc, err := s.describe(s.cluster(s.podEvents(), podFixture()), pod(in))
+		s.Require().NoError(err)
+		return doc
+	}
+	return []propertyCase{
+		effectCaseOf(ToolDescribe, "verbosity", "minimal has no events or summary, standard has a summary", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			s.ElementsMatch([]string{"object", "ownerReferences"}, keysOf(podDoc(s, DescribeInput{Verbosity: "minimal"})))
+			standard := podDoc(s, DescribeInput{})
+			s.Contains(standard, "summary")
+			s.Contains(standard, "events")
+		}),
+		effectCaseOf(ToolDescribe, "verbosity", "full keeps keys alphabetical", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			res, err := s.call(s.cluster(s.podEvents(), podFixture()), pod(DescribeInput{Verbosity: "full"}))
+			s.Require().NoError(err)
+			offsets := topLevelOffsets(resultText(t, res, 0), "containerStatuses", "events", "object", "ownerReferences")
+			s.True(slices.IsSorted(offsets) && offsets[0] >= 0, "%v", offsets)
+		}),
+		reject("verbosity", "unknown value", ErrInvalidVerbosity, DescribeInput{Verbosity: "loud"}),
+		rejectExact("verbosity", "empty value", ErrInvalidVerbosity, DescribeInput{Resource: "pods", Name: "web-1", Namespace: "prod"}),
+		effectCaseOf(ToolDescribe, "resource", "plural, singular and short name describe the same object", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			want := podDoc(s, DescribeInput{Verbosity: "minimal"})
+			for _, name := range []string{"pod", "po"} {
+				s.Equal(want, podDoc(s, DescribeInput{Verbosity: "minimal", Resource: name}), name)
+			}
+		}),
+		rejectExact("resource", "empty", ErrInvalidArgument, DescribeInput{Verbosity: "minimal", Name: "web-1", Namespace: "prod"}),
+		reject("resource", "unknown", ErrUnknownResource, DescribeInput{Resource: "nope"}),
+		effectCaseOf(ToolDescribe, "name", "selects the object and the events field selector", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			doc := podDoc(s, DescribeInput{Verbosity: "full"})
+			s.Equal("web-1", doc["object"].(map[string]any)["metadata"].(map[string]any)["name"])
+			s.Len(doc["events"], 2, "events of web-1 only")
+		}),
+		rejectExact("name", "empty", ErrInvalidArgument, DescribeInput{Verbosity: "standard", Resource: "pods", Namespace: "prod"}),
+		effectCaseOf(ToolDescribe, "namespace", "selects the object and the event namespace", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			var listed []string
+			c := s.cluster(nil, podFixture())
+			c.core = eventsClient(s.podEvents(), &listed)
+			_, err := s.describe(c, pod(DescribeInput{}))
+			s.Require().NoError(err)
+			s.Equal([]string{"prod"}, listed)
+			_, err = s.describe(c, pod(DescribeInput{Namespace: "dev"}))
+			s.True(apierrors.IsNotFound(err), "%v", err)
+		}),
+		effectCaseOf(ToolDescribe, "namespace", "cluster-scoped events are read from default", func(t *testing.T) {
+			s := suiteFor(t, &describeSuite{})
+			var listed []string
+			c := newGetCluster(tableClient("", genericTable("n1")), unstructuredObject("v1", "Node", "", "n1", nil))
+			c.core = eventsClient(nil, &listed)
+			_, err := s.describe(c, DescribeInput{Verbosity: "standard", Resource: "nodes", Name: "n1"})
+			s.Require().NoError(err)
+			s.Equal([]string{"default"}, listed)
+		}),
+		rejectExact("namespace", "missing for a namespaced resource", ErrScope, DescribeInput{Verbosity: "standard", Resource: "pods", Name: "web-1"}),
+		rejectExact("namespace", "set for a cluster-scoped resource", ErrScope, DescribeInput{Verbosity: "standard", Resource: "nodes", Name: "n1", Namespace: "prod"}),
+	}
 }

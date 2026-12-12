@@ -147,11 +147,11 @@ func (s *yamlSuite) TestFormatObjectYAML() {
 
 func (s *yamlSuite) TestFormatObjectErrors() {
 	_, err := FormatObject(nil, VerbosityFull)
-	s.Error(err)
+	s.EqualError(err, "object is nil")
 	_, err = ShapeObject(&unstructured.Unstructured{Object: map[string]any{"kind": "Pod"}}, VerbosityFull)
-	s.Error(err)
+	s.EqualError(err, "object lacks kind or apiVersion")
 	_, err = ShapeObject(&unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1"}}, VerbosityFull)
-	s.Error(err)
+	s.EqualError(err, "object lacks kind or apiVersion")
 }
 
 func (s *yamlSuite) TestFormatValue() {
@@ -160,7 +160,7 @@ func (s *yamlSuite) TestFormatValue() {
 	s.Equal("a: 1\nb:\n- x\n", out)
 
 	_, err = FormatValue(make(chan int))
-	s.Error(err)
+	s.ErrorContains(err, "marshaling YAML")
 }
 
 func (s *yamlSuite) TestListsRedactedRecursively() {
@@ -306,6 +306,93 @@ func (s *yamlSuite) TestFormatOrderedListedKeysFirstThenAlphabetical() {
 	out, err := FormatOrdered(doc, []string{"summary", "object", "missing", "events"})
 	s.Require().NoError(err)
 	s.Equal("summary: s\nobject:\n  k: v\nevents:\n- e\nalpha: a\nzeta: z\n", out)
+}
+
+func volumesDoc() []any {
+	return []any{
+		map[string]any{"name": "cfg", "configMap": map[string]any{"name": "cm-marker", "defaultMode": int64(420)}},
+		map[string]any{"name": "tls", "secret": map[string]any{"secretName": "secret-marker"}},
+		map[string]any{"name": "data", "emptyDir": map[string]any{}},
+	}
+}
+
+func (s *yamlSuite) TestVolumeSummary() {
+	s.Equal("a (configMap)", volumeSummary(map[string]any{"name": "a", "configMap": map[string]any{"name": "x"}}))
+	s.Equal("a (configMap,secret)", volumeSummary(map[string]any{"name": "a", "secret": map[string]any{}, "configMap": map[string]any{}}))
+	s.Equal("a", volumeSummary(map[string]any{"name": "a"}))
+	s.Equal("<unnamed> (emptyDir)", volumeSummary(map[string]any{"emptyDir": map[string]any{}}))
+	s.Equal("<unnamed> (emptyDir)", volumeSummary(map[string]any{"name": int64(3), "emptyDir": map[string]any{}}))
+	s.Equal("data (emptyDir)", volumeSummary(map[string]any{"name": "data", "emptyDir": map[string]any{}}))
+	s.Equal("tls (secret)", volumeSummary(map[string]any{"name": "tls", "secret": map[string]any{"secretName": "secret-marker"}}))
+}
+
+func (s *yamlSuite) TestCompactVolumes() {
+	in := volumesDoc()
+	got := compactVolumes(in)
+	s.Equal([]any{"cfg (configMap)", "tls (secret)", "data (emptyDir)"}, got, "order kept")
+	s.Equal(volumesDoc(), in, "input not mutated")
+	s.Equal(got, compactVolumes(got), "second pass is a no-op")
+	s.Equal([]any{"kept", int64(1), nil, "a (secret)"}, compactVolumes([]any{"kept", int64(1), nil, map[string]any{"name": "a", "secret": map[string]any{}}}))
+	empty := compactVolumes([]any{})
+	s.NotNil(empty)
+	s.Empty(empty)
+	s.NotNil(compactVolumes(nil))
+}
+
+func (s *yamlSuite) TestTrimPodVolumesAndOwnerReferences() {
+	doc := func() map[string]any {
+		return map[string]any{
+			"metadata": map[string]any{"name": "p", "ownerReferences": []any{map[string]any{"name": "rs"}}},
+			"spec":     map[string]any{"volumes": volumesDoc(), "nodeName": "n1"},
+		}
+	}
+	in := doc()
+	got := trimForSummary(in, true)
+	s.Equal(map[string]any{"name": "p"}, got["metadata"])
+	s.Equal(map[string]any{"volumes": []any{"cfg (configMap)", "tls (secret)", "data (emptyDir)"}, "nodeName": "n1"}, got["spec"])
+	s.Equal(doc(), in, "input not mutated")
+	s.Equal(got, trimForSummary(got, true), "idempotent for pod")
+
+	plain := trimForSummary(doc(), false)
+	s.Equal(map[string]any{"name": "p"}, plain["metadata"], "ownerReferences are removed for every kind")
+	spec := plain["spec"].(map[string]any)
+	s.Equal([]any{
+		map[string]any{"name": "cfg", "configMap": map[string]any{"name": "cm-marker", "defaultMode": int64(420)}},
+		map[string]any{"name": "tls", "secret": map[string]any{"secretName": "secret-marker"}},
+		map[string]any{"name": "data", "emptyDir": map[string]any{}},
+	}, spec["volumes"], "root spec.volumes of a non-Pod stays")
+	s.Equal(plain, trimForSummary(plain, false), "idempotent for non-pod")
+}
+
+func (s *yamlSuite) TestTrimOwnerReferencesOnlyAtRootMetadataAsList() {
+	kept := trimForSummary(map[string]any{"metadata": map[string]any{"name": "p", "ownerReferences": "text"}}, false)
+	s.Equal(map[string]any{"name": "p", "ownerReferences": "text"}, kept["metadata"], "a non-list value is kept")
+
+	plain := map[string]any{"metadata": map[string]any{"name": "p"}}
+	s.Equal(plain, trimForSummary(plain, true), "metadata without the key is untouched")
+
+	nested := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"ownerReferences": []any{"x"}}}}}
+	s.Equal(map[string]any{"ownerReferences": "<1 items>"}, trimForSummary(nested, false)["spec"].(map[string]any)["template"].(map[string]any)["metadata"],
+		"ownerReferences below the root are only depth capped")
+
+	s.Equal(map[string]any{"metadata": "x"}, trimForSummary(map[string]any{"metadata": "x"}, false), "a non-map metadata is kept")
+	podWithoutList := map[string]any{"spec": map[string]any{"volumes": "text"}}
+	s.Equal(podWithoutList, trimForSummary(podWithoutList, true), "a non-list volumes value is kept")
+}
+
+func (s *yamlSuite) TestShapeForDescribeVolumesAndOwnersByVerbosity() {
+	pod := podOpsFixture()
+	std, err := ShapeForDescribe(pod, VerbosityStandard)
+	s.Require().NoError(err)
+	spec := std["spec"].(map[string]any)
+	s.Len(spec["volumes"], 14)
+	s.Equal("kube-api-access-x7k2p (projected)", spec["volumes"].([]any)[0])
+	s.NotContains(std["metadata"], "ownerReferences")
+
+	full, err := ShapeForDescribe(pod, VerbosityFull)
+	s.Require().NoError(err)
+	s.Equal(pod.Object["spec"].(map[string]any)["volumes"], full["spec"].(map[string]any)["volumes"])
+	s.Contains(full["metadata"], "ownerReferences")
 }
 
 func (s *yamlSuite) TestFormatOrderedEmptyOrderEqualsFormatValue() {

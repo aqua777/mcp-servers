@@ -92,3 +92,29 @@ func (s *apiVersionsSuite) TestThroughMCP() {
 	s.True(res.IsError)
 	s.Contains(resultText(s.T(), res, 0), "minimal, standard, full")
 }
+
+func (s *apiVersionsSuite) TestPropertyCases() { runPropertyCases(s.T(), apiVersionsPropertyCases()) }
+
+// apiVersionsPropertyCases returns the behavior cases of the api_versions input property.
+func apiVersionsPropertyCases() []propertyCase {
+	return []propertyCase{
+		effectCaseOf(ToolAPIVersions, "verbosity", "columns per level", func(t *testing.T) {
+			s := suiteFor(t, &apiVersionsSuite{})
+			header := func(v string) string {
+				out, err := s.call(s.fixture(), v)
+				s.Require().NoError(err)
+				return strings.SplitN(out, "\n", 2)[0]
+			}
+			s.Equal("GROUPVERSION", header("minimal"))
+			s.Equal("GROUPVERSION\tPREFERRED", header("standard"))
+			s.Equal("GROUPVERSION\tGROUP\tVERSION\tPREFERRED", header("full"))
+		}),
+		rejectionCaseOf(ToolAPIVersions, "verbosity", "unknown and empty values", func(t *testing.T) {
+			s := suiteFor(t, &apiVersionsSuite{})
+			for _, v := range []string{"loud", ""} {
+				_, err := s.call(s.fixture(), v)
+				s.ErrorIs(err, ErrInvalidVerbosity, v)
+			}
+		}),
+	}
+}

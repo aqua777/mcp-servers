@@ -245,3 +245,62 @@ func (s *explainSuite) TestReferenceCycleIsError() {
 	_, err := s.explain(c, ExplainInput{Verbosity: "minimal", Resource: "widgets"})
 	s.ErrorContains(err, "reference cycle")
 }
+
+func (s *explainSuite) TestPropertyCases() { runPropertyCases(s.T(), explainPropertyCases()) }
+
+// explainPropertyCases returns the behavior cases of every explain input property.
+func explainPropertyCases() []propertyCase {
+	reject := func(property, scenario string, want error, in ExplainInput) propertyCase {
+		return rejectionCaseOf(ToolExplain, property, scenario, func(t *testing.T) {
+			s := suiteFor(t, &explainSuite{})
+			_, err := s.explain(s.cluster(), in)
+			s.ErrorIs(err, want)
+		})
+	}
+	return []propertyCase{
+		effectCaseOf(ToolExplain, "verbosity", "field map is type-only, with descriptions, expanded", func(t *testing.T) {
+			s := suiteFor(t, &explainSuite{})
+			doc := func(v string) map[string]any {
+				d, err := s.explain(s.cluster(), ExplainInput{Verbosity: v, Resource: "deployments"})
+				s.Require().NoError(err)
+				return d["fields"].(map[string]any)
+			}
+			s.Equal("object", doc("minimal")["spec"])
+			s.Contains(doc("standard")["spec"], "description")
+			s.NotContains(doc("standard")["spec"], "fields")
+			s.Contains(doc("full")["spec"], "fields")
+		}),
+		reject("verbosity", "unknown value", ErrInvalidVerbosity, ExplainInput{Verbosity: "loud", Resource: "deployments"}),
+		reject("verbosity", "empty value", ErrInvalidVerbosity, ExplainInput{Resource: "deployments"}),
+		effectCaseOf(ToolExplain, "resource", "plural and short name explain the same kind", func(t *testing.T) {
+			s := suiteFor(t, &explainSuite{})
+			plural, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deployments"})
+			s.Require().NoError(err)
+			short, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deploy"})
+			s.Require().NoError(err)
+			s.Equal("Deployment", plural["kind"])
+			s.Equal(plural, short)
+		}),
+		reject("resource", "empty", ErrInvalidArgument, ExplainInput{Verbosity: "minimal"}),
+		reject("resource", "unknown", ErrUnknownResource, ExplainInput{Verbosity: "minimal", Resource: "gadgets"}),
+		effectCaseOf(ToolExplain, "fieldPath", "changes the explained node", func(t *testing.T) {
+			s := suiteFor(t, &explainSuite{})
+			root, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deployments"})
+			s.Require().NoError(err)
+			s.NotContains(root, "fieldPath")
+			nested, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: "spec.strategy"})
+			s.Require().NoError(err)
+			s.Equal("spec.strategy", nested["fieldPath"])
+			s.NotEqual(root["fields"], nested["fields"])
+		}),
+		reject("fieldPath", "empty segment in the middle", ErrInvalidArgument, ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: "spec..strategy"}),
+		reject("fieldPath", "leading dot", ErrInvalidArgument, ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: ".spec"}),
+		reject("fieldPath", "trailing dot", ErrInvalidArgument, ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: "spec."}),
+		rejectionCaseOf(ToolExplain, "fieldPath", "missing field lists the siblings", func(t *testing.T) {
+			s := suiteFor(t, &explainSuite{})
+			_, err := s.explain(s.cluster(), ExplainInput{Verbosity: "minimal", Resource: "deployments", FieldPath: "spec.strategy.nope"})
+			s.ErrorIs(err, ErrFieldNotFound)
+			s.ErrorContains(err, "rollingUpdate, type")
+		}),
+	}
+}

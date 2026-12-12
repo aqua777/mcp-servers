@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,15 +24,21 @@ const metricsGroupVersion = "metrics.k8s.io/v1beta1"
 // TopInput is the input of the top tool.
 type TopInput struct {
 	Verbosity string `json:"verbosity" jsonschema:"Output detail: minimal, standard or full"`
-	// Resource is exactly "nodes" or "pods" (singular forms "node"/"pod" accepted).
-	Resource      string `json:"resource" jsonschema:"nodes or pods"`
-	Name          string `json:"name,omitempty" jsonschema:"Single node/pod name; omit to list"`
-	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace (pods)"`
+	// Resource is nodes or pods; the singular forms node and pod are accepted in
+	// any case and with surrounding spaces.
+	Resource      string `json:"resource" jsonschema:"nodes or pods (singular accepted)"`
+	Name          string `json:"name,omitempty" jsonschema:"Single node, or pod (needs namespace); omit to list; not with labelSelector, allNamespaces, sortBy or limit"`
+	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace (pods only; required with name, or use allNamespaces for a list)"`
 	AllNamespaces bool   `json:"allNamespaces,omitempty" jsonschema:"All namespaces (pods, list only)"`
 	LabelSelector string `json:"labelSelector,omitempty" jsonschema:"Label selector (list only)"`
-	// SortBy orders rows: name, cpu or memory. Empty means not set, which
-	// orders by name (NAMESPACE, NAME). Lists only.
-	SortBy string `json:"sortBy,omitempty" jsonschema:"Sort order: name, cpu or memory (lists only)"`
+	// SortBy orders list rows: cpu, memory or name. Empty means not set, which
+	// orders by cpu, highest first. Lists only.
+	SortBy string `json:"sortBy,omitempty" jsonschema:"Sort order: cpu (default), memory or name (lists only); cpu and memory list the highest first"`
+	// Limit caps the returned objects (lists only). 0 means not set: only the
+	// hard cap of the resource applies (MaxTopPods for pods, MaxListRows for
+	// nodes). The cut is applied after sorting, so the heaviest objects by the
+	// sort key are kept.
+	Limit int64 `json:"limit,omitempty" jsonschema:"Max pods or nodes (list only); pods at most 100, nodes at most 1000"`
 }
 
 // SortBy is a validated top sort order.
@@ -43,6 +50,11 @@ const (
 	SortByCPU    SortBy = "cpu"
 	SortByMemory SortBy = "memory"
 )
+
+// validSortBys lists the accepted non-empty sortBy values in documentation
+// order. It is the single source for ParseSortBy and its error text; the
+// sortBy property description is checked against it by test.
+var validSortBys = []SortBy{SortByCPU, SortByMemory, SortByName}
 
 // topTarget describes what top reads: the core resource that defines scope
 // and the metrics.k8s.io resource that holds the usage.
@@ -78,7 +90,10 @@ type metricsEntry struct {
 // Dynamic() (no k8s.io/metrics dependency). CPU is formatted as millicores
 // ("250m"); memory as a readable Mi/Gi value at standard (formatMemoryReadable)
 // and as an exact binary SI quantity at full. TSV, rows ordered by SortBy
-// (default NAMESPACE, NAME) and capped at MaxListRows (warning block):
+// (default cpu, highest first) and capped (warning block) at the Limit, which
+// is at most MaxTopPods for pods and MaxListRows for nodes. The order applies
+// at every verbosity. Pods at full render one row per container in the order
+// sortMetrics gave the containers; the cap counts pods:
 //
 //	nodes minimal:  NAME
 //	nodes standard: NAME, CPU(cores), CPU%, MEMORY(bytes), MEMORY%
@@ -96,7 +111,8 @@ type metricsEntry struct {
 //
 //	ErrInvalidVerbosity: bad verbosity
 //	ErrInvalidArgument: Resource not nodes/pods; Name with selector or
-//	  AllNamespaces; invalid SortBy; SortBy together with Name
+//	  AllNamespaces; invalid SortBy; SortBy together with Name; invalid Limit
+//	  (see topRowCap)
 //	ErrScope: from ValidateScope
 //	ErrMetricsUnavailable: metrics.k8s.io/v1beta1 absent from discovery, or a
 //	  metrics list returned NotFound
@@ -121,6 +137,10 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 	if in.Name != "" && in.SortBy != "" {
 		return nil, nil, fmt.Errorf("%w: sortBy applies to lists only; omit name", ErrInvalidArgument)
 	}
+	rowCap, err := topRowCap(in.Limit, target.pods, in.Name != "")
+	if err != nil {
+		return nil, nil, err
+	}
 	ns, err := ValidateScope(target.core, in.Namespace, in.AllNamespaces, in.Name != "")
 	if err != nil {
 		return nil, nil, err
@@ -139,7 +159,7 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 	}
 	sortMetrics(entries, sortBy)
 	var warnings []string
-	entries, warning := capEntries(entries)
+	entries, warning := capEntries(entries, rowCap, sortBy)
 	if warning != "" {
 		warnings = append(warnings, warning)
 	}
@@ -168,11 +188,11 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 
 // ParseSortBy converts the sortBy argument. The value must match exactly (no
 // trimming, no case folding). The empty string means "not set" and yields
-// SortByName.
+// SortByCPU.
 //
 // Args:
 //
-//	s: "", "name", "cpu" or "memory"
+//	s: "", "cpu", "memory" or "name"
 //
 // Returns:
 //
@@ -180,15 +200,56 @@ func (s *server) handleTop(ctx context.Context, _ *mcp.CallToolRequest, in TopIn
 //
 // Raises:
 //
-//	ErrInvalidArgument: any other value; the message lists the valid values
+//	ErrInvalidArgument: any other value; the message lists the values of validSortBys
 func ParseSortBy(s string) (SortBy, error) {
-	switch SortBy(s) {
-	case "":
-		return SortByName, nil
-	case SortByName, SortByCPU, SortByMemory:
-		return SortBy(s), nil
+	if s == "" {
+		return SortByCPU, nil
 	}
-	return "", fmt.Errorf("%w: sortBy %q must be one of: name, cpu, memory", ErrInvalidArgument, s)
+	names := make([]string, len(validSortBys))
+	for i, v := range validSortBys {
+		if string(v) == s {
+			return v, nil
+		}
+		names[i] = string(v)
+	}
+	return "", fmt.Errorf("%w: sortBy %q must be one of: %s", ErrInvalidArgument, s, strings.Join(names, ", "))
+}
+
+// topRowCap returns the number of objects a top list may return.
+//
+// Args:
+//
+//	limit: TopInput.Limit; 0 means not set
+//	pods: true for the pods resource, false for nodes
+//	named: true when TopInput.Name is set
+//
+// Returns:
+//
+//	limit when it is greater than 0, else the hard cap (MaxTopPods for pods,
+//	MaxListRows for nodes)
+//
+// Raises:
+//
+//	ErrInvalidArgument: limit < 0
+//	ErrInvalidArgument: limit is greater than the hard cap of the resource (the
+//	  message states the cap)
+//	ErrInvalidArgument: limit > 0 together with named (limit applies to lists only)
+func topRowCap(limit int64, pods bool, named bool) (int, error) {
+	hard := MaxListRows
+	if pods {
+		hard = MaxTopPods
+	}
+	switch {
+	case limit < 0:
+		return 0, fmt.Errorf("%w: limit must not be negative", ErrInvalidArgument)
+	case limit > 0 && named:
+		return 0, fmt.Errorf("%w: limit applies to lists only; omit name", ErrInvalidArgument)
+	case limit > int64(hard):
+		return 0, fmt.Errorf("%w: limit %d exceeds the maximum of %d", ErrInvalidArgument, limit, hard)
+	case limit > 0:
+		return int(limit), nil
+	}
+	return hard, nil
 }
 
 // readAllocatable returns node allocatable for the percentage columns. An
@@ -202,32 +263,62 @@ func readAllocatable(ctx context.Context, dyn dynamic.Interface, core Resource, 
 	return alloc, "", err
 }
 
-// sortMetrics orders entries in place (stable): by name (namespace, then
-// name), or by cpu / memory usage descending with ties by namespace and name.
-// It runs before capEntries so the MaxListRows cut keeps the highest rows.
+// sortMetrics orders entries in place (stable), and the containers inside
+// every pod entry with the same key.
+//
+//	cpu:    entries by usage.cpuMilli descending, ties by namespace then name;
+//	        containers by cpu descending, ties by container name
+//	memory: entries by usage.memBytes descending, ties by namespace then name;
+//	        containers by memory descending, ties by container name
+//	name:   entries by namespace then name ascending; containers by name ascending
+//
+// For pods the entry usage is the sum over containers. It runs before
+// capEntries, so the MaxListRows / MaxTopPods cut keeps the highest rows for cpu
+// and memory.
 //
 // Args:
 //
 //	entries: parsed metrics, any order
 //	by: validated sort order
 func sortMetrics(entries []metricsEntry, by SortBy) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		a, b := entries[i], entries[j]
-		switch by {
-		case SortByCPU:
-			if a.usage.cpuMilli != b.usage.cpuMilli {
-				return a.usage.cpuMilli > b.usage.cpuMilli
-			}
-		case SortByMemory:
-			if a.usage.memBytes != b.usage.memBytes {
-				return a.usage.memBytes > b.usage.memBytes
-			}
-		}
-		if a.namespace != b.namespace {
-			return a.namespace < b.namespace
-		}
-		return a.name < b.name
-	})
+	for i := range entries {
+		containers := entries[i].containers
+		sort.SliceStable(containers, func(a, b int) bool { return containerLess(containers[a], containers[b], by) })
+	}
+	sort.SliceStable(entries, func(a, b int) bool { return entryLess(entries[a], entries[b], by) })
+}
+
+// compareUsage orders two usages for a sort key: negative when a ranks before
+// b. cpu and memory rank the higher usage first; name does not compare usage.
+func compareUsage(a, b usage, by SortBy) int {
+	switch by {
+	case SortByCPU:
+		return cmp.Compare(b.cpuMilli, a.cpuMilli)
+	case SortByMemory:
+		return cmp.Compare(b.memBytes, a.memBytes)
+	}
+	return 0
+}
+
+// entryLess reports whether a ranks before b: by usage for cpu and memory,
+// then by namespace, then by name.
+func entryLess(a, b metricsEntry, by SortBy) bool {
+	if c := compareUsage(a.usage, b.usage, by); c != 0 {
+		return c < 0
+	}
+	if a.namespace != b.namespace {
+		return a.namespace < b.namespace
+	}
+	return a.name < b.name
+}
+
+// containerLess reports whether container a ranks before b: by usage for cpu
+// and memory, then by container name.
+func containerLess(a, b containerUsage, by SortBy) bool {
+	if c := compareUsage(a.usage, b.usage, by); c != 0 {
+		return c < 0
+	}
+	return a.name < b.name
 }
 
 // parseTopResource maps the resource argument to nodes or pods.
@@ -367,13 +458,35 @@ func parseQuantity(obj *unstructured.Unstructured, m map[string]any, key string)
 	return q, nil
 }
 
-// capEntries cuts entries to MaxListRows and returns the warning text when
-// entries were dropped.
-func capEntries(entries []metricsEntry) ([]metricsEntry, string) {
-	if len(entries) <= MaxListRows {
+// capEntries cuts the (already sorted) entries to max and returns the warning
+// text when entries were dropped, "" otherwise. The text always starts with
+// "truncated: returned <max> of <total> objects" and then names the order that
+// decided which objects were kept.
+//
+// Args:
+//
+//	entries: sorted metrics entries
+//	max: cap from topRowCap; must be > 0
+//	by: the sort order that produced entries
+//
+// Returns:
+//
+//	the first max entries (the input slice when len(entries) <= max) and the warning
+func capEntries(entries []metricsEntry, max int, by SortBy) ([]metricsEntry, string) {
+	if len(entries) <= max {
 		return entries, ""
 	}
-	return entries[:MaxListRows], fmt.Sprintf("truncated: returned %d of %d objects; narrow with namespace or labelSelector", MaxListRows, len(entries))
+	const narrow = "; narrow with namespace or labelSelector, or set sortBy="
+	var how string
+	switch by {
+	case SortByName:
+		how = ", ordered by name" + narrow + "cpu or memory to keep the heaviest"
+	case SortByMemory:
+		how = ", the highest by memory" + narrow + "cpu or name"
+	default:
+		how = ", the highest by cpu" + narrow + "memory or name"
+	}
+	return entries[:max], fmt.Sprintf("truncated: returned %d of %d objects%s", max, len(entries), how)
 }
 
 // nodeAllocatable maps node names to status.allocatable.
@@ -472,9 +585,6 @@ func podsTSV(entries []metricsEntry, v Verbosity, includeNamespace bool) TSV {
 	return t
 }
 
-// formatCPU renders millicores like "250m".
-func formatCPU(milli int64) string { return fmt.Sprintf("%dm", milli) }
-
 // formatMemory renders bytes as a binary SI quantity: "128Mi", "1Gi", or
 // "300Ki" when the value is not a whole number of larger units.
 func formatMemory(bytes int64) string {
@@ -487,37 +597,6 @@ func memoryCell(bytes int64, v Verbosity) string {
 		return formatMemoryReadable(bytes)
 	}
 	return formatMemory(bytes)
-}
-
-// formatMemoryReadable renders bytes for top at standard.
-//
-//	bytes < 1 Mi:         whole Ki, rounded up ("300Ki"); 0 is "0"
-//	1 Mi <= bytes < 1 Gi: whole Mi, rounded to nearest ("414Mi"); a value whose
-//	                      rounded Mi is 1024 is "1Gi"
-//	bytes >= 1 Gi:        Gi with one decimal, a trailing ".0" dropped
-//	                      ("1Gi", "1.5Gi", "12.3Gi")
-//
-// Args:
-//
-//	bytes: non-negative byte count
-//
-// Returns:
-//
-//	the text
-func formatMemoryReadable(bytes int64) string {
-	const ki, mi, gi = int64(1) << 10, int64(1) << 20, int64(1) << 30
-	switch {
-	case bytes == 0:
-		return "0"
-	case bytes < mi:
-		return fmt.Sprintf("%dKi", (bytes+ki-1)/ki)
-	case bytes < gi:
-		if m := (bytes + mi/2) / mi; m < 1024 {
-			return fmt.Sprintf("%dMi", m)
-		}
-		return "1Gi"
-	}
-	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(bytes)/float64(gi)), ".0") + "Gi"
 }
 
 // formatPercent renders used/total as a whole percentage; it is empty when

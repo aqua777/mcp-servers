@@ -806,3 +806,136 @@ func typedEvents() []corev1.Event {
 	sched.Type, sched.Reason, sched.Message = "Normal", "Scheduled", "Assigned prod/web-1 to n1"
 	return append(out, pulled, sched)
 }
+
+// manyPodCPU is the cpu (millicores) of each of the 3 containers of pod i of
+// manyPodMetrics; the values are distinct for i < 2003.
+func manyPodCPU(i int) int64 { return int64(1 + (i*1237)%2003) }
+
+// manyPodMemMi is the memory (Mi) of each of the 3 containers of pod i of
+// manyPodMetrics; the values are distinct for i < 2003.
+func manyPodMemMi(i int) int64 { return int64(1 + (i*911)%2003) }
+
+// manyPodNamespace and manyPodName are the identity of pod i of manyPodMetrics
+// (namespace 11 characters, name 23 characters).
+func manyPodNamespace(i int) string { return fmt.Sprintf("team-ns-%03d", i%50) }
+func manyPodName(i int) string      { return fmt.Sprintf("service-worker-pod-%05d", i) }
+
+// manyPodMetrics builds n PodMetrics objects with 3 containers each, with
+// distinct cpu and memory totals per pod.
+func manyPodMetrics(n int) []*unstructured.Unstructured {
+	objs := make([]*unstructured.Unstructured, 0, n)
+	for i := 0; i < n; i++ {
+		cpu, mem := fmt.Sprintf("%dm", manyPodCPU(i)), fmt.Sprintf("%dMi", manyPodMemMi(i))
+		objs = append(objs, podMetrics(manyPodNamespace(i), manyPodName(i),
+			[3]string{"app", cpu, mem}, [3]string{"side", cpu, mem}, [3]string{"init", cpu, mem}))
+	}
+	return objs
+}
+
+// manyNodeCPU is the cpu (millicores) of node i of manyNodeMetrics; the values
+// are distinct for i < 1511.
+func manyNodeCPU(i int) int64 { return int64(1 + (i*37)%1511) }
+
+// manyNodeName is the name of node i of manyNodeMetrics.
+func manyNodeName(i int) string { return fmt.Sprintf("node-%04d", i) }
+
+// manyNodeMetrics builds n NodeMetrics objects with distinct cpu values.
+func manyNodeMetrics(n int) []*unstructured.Unstructured {
+	objs := make([]*unstructured.Unstructured, 0, n)
+	for i := 0; i < n; i++ {
+		objs = append(objs, nodeMetrics(manyNodeName(i), fmt.Sprintf("%dm", manyNodeCPU(i)), "1Gi"))
+	}
+	return objs
+}
+
+// opsVolumeSecretMarker is the secretName of every secret volume of podOpsFixture.
+const opsVolumeSecretMarker = "secret-name-marker"
+
+// opsVolumeClaimMarker is the claimName of every claim volume of podOpsFixture.
+const opsVolumeClaimMarker = "claim-name-marker"
+
+// podOpsFixture is pod7Fixture shaped like the live operator pod: 14 volumes of
+// 3 or more YAML lines each (the first is a projected kube-api-access volume),
+// 12 labels, and requests written as raw bytes next to canonical limits.
+func podOpsFixture() *unstructured.Unstructured {
+	pod := pod7Fixture()
+	volumes := []any{map[string]any{"name": "kube-api-access-x7k2p", "projected": map[string]any{
+		"defaultMode": int64(420),
+		"sources":     []any{map[string]any{"serviceAccountToken": map[string]any{"expirationSeconds": int64(3607), "path": "token"}}},
+	}}}
+	for i := 1; i < 14; i++ {
+		var volume map[string]any
+		switch i % 4 {
+		case 0:
+			volume = map[string]any{"name": fmt.Sprintf("data%d", i), "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Gi"}}
+		case 1:
+			volume = map[string]any{"name": fmt.Sprintf("config%d", i), "configMap": map[string]any{"name": "cm", "defaultMode": int64(420)}}
+		case 2:
+			volume = map[string]any{"name": fmt.Sprintf("tls%d", i), "secret": map[string]any{"secretName": opsVolumeSecretMarker, "defaultMode": int64(420)}}
+		default:
+			volume = map[string]any{"name": fmt.Sprintf("claim%d", i), "persistentVolumeClaim": map[string]any{"claimName": opsVolumeClaimMarker, "readOnly": true}}
+		}
+		volumes = append(volumes, volume)
+	}
+	labels := map[string]any{}
+	for i := 0; i < 12; i++ {
+		labels[fmt.Sprintf("example.com/label-%02d", i)] = fmt.Sprintf("v%02d", i)
+	}
+	_ = unstructured.SetNestedMap(pod.Object, labels, "metadata", "labels")
+	_ = unstructured.SetNestedSlice(pod.Object, volumes, "spec", "volumes")
+	containers, _, _ := unstructured.NestedSlice(pod.Object, "spec", "containers")
+	for _, c := range containers {
+		c.(map[string]any)["resources"] = map[string]any{
+			"requests": map[string]any{"cpu": "11m", "ephemeral-storage": "10500k", "memory": "22549999"},
+			"limits":   map[string]any{"cpu": "500m", "ephemeral-storage": "1Gi", "memory": "2Gi"},
+		}
+	}
+	_ = unstructured.SetNestedSlice(pod.Object, containers, "spec", "containers")
+	return pod
+}
+
+// yamlLines returns the lines of the first block in text whose key line is
+// "<indent>key:", the key line included. The block ends at the first following
+// line that is indented no deeper than the key and is not a "- " item at the
+// key's own indent.
+func yamlLines(text, key string) []string {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	for start, line := range lines {
+		if strings.TrimSpace(line) != key+":" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		block := []string{line}
+		for _, next := range lines[start+1:] {
+			nextIndent := len(next) - len(strings.TrimLeft(next, " "))
+			if nextIndent < indent || (nextIndent == indent && !strings.HasPrefix(strings.TrimSpace(next), "- ")) {
+				break
+			}
+			block = append(block, next)
+		}
+		return block
+	}
+	return nil
+}
+
+// withOriginalVolumesAndOwners rebuilds the pre-change standard text of a Pod
+// from its current standard text: spec.volumes and metadata.ownerReferences of
+// the object are re-inserted from obj, depth-capped as trimForSummary did.
+func withOriginalVolumesAndOwners(obj *unstructured.Unstructured, standard string) (string, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(standard), &doc); err != nil {
+		return "", err
+	}
+	volumes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "volumes")
+	owners, _, _ := unstructured.NestedSlice(obj.Object, "metadata", "ownerReferences")
+	object := doc["object"].(map[string]any)
+	object["spec"].(map[string]any)["volumes"] = capDepth(volumes, 2)
+	object["metadata"].(map[string]any)["ownerReferences"] = capDepth(owners, 2)
+	return FormatValue(doc)
+}
+
+// emptyLogsCore is a logs core holding pod prod/web-1 with container app and
+// init container init, whose every log stream is empty.
+func emptyLogsCore() *logsCore {
+	return newLogsCore(textSource(""), newPod("prod", "web-1", []string{"app"}, "init"))
+}

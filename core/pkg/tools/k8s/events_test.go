@@ -75,15 +75,84 @@ func (s *eventsSuite) TestCollapseGroupsAndSums() {
 	s.Equal(before, in, "input unchanged, priorities included")
 	s.Require().Len(got.Rows, 3)
 	s.Equal("tok", got.Continue)
+	s.Equal(0, int(got.ColumnDefinitions[4].Priority))
 	s.Equal(0, int(got.ColumnDefinitions[5].Priority))
-	s.Equal(0, int(got.ColumnDefinitions[6].Priority))
 	s.Equal(1, int(got.ColumnDefinitions[7].Priority))
 	merged := got.Rows[0]
-	s.Equal([]any{"2m", "Warning", "BackOff", "pod/web-1", "Back-off restarting failed container", "3h", int64(10), "web-1.b0"}, merged.Cells)
+	s.Equal([]any{"2m", "Warning", "BackOff", "pod/web-1", "3h", int64(10), "Back-off restarting failed container", "web-1.b0"}, merged.Cells)
 	s.Equal(in.Rows[0].Object, merged.Object, "first member's row object")
 	s.Equal("Pulled", got.Rows[1].Cells[2])
 	s.Equal("Scheduled", got.Rows[2].Cells[2])
-	s.Equal(int64(1), got.Rows[1].Cells[6])
+	s.Equal(int64(1), got.Rows[1].Cells[5])
+	s.Equal([]string{"Last Seen", "Type", "Reason", "Object", "First Seen", "Count", "Message", "Name"}, columnNames(got))
+	tsv, err := TableToTSV(got, VerbosityStandard, false)
+	s.Require().NoError(err)
+	s.Equal([]string{"LAST SEEN", "TYPE", "REASON", "OBJECT", "FIRST SEEN", "COUNT", "MESSAGE"}, tsv.Columns)
+	s.Equal("Back-off restarting failed container", tsv.Rows[0][6])
+}
+
+func columnNames(t *metav1.Table) []string {
+	var names []string
+	for _, c := range t.ColumnDefinitions {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+func (s *eventsSuite) TestEventColumnOrder() {
+	server := &metav1.Table{ColumnDefinitions: []metav1.TableColumnDefinition{
+		{Name: "Last Seen"}, {Name: "Type"}, {Name: "Reason"}, {Name: "Object"}, {Name: "Subobject"},
+		{Name: "Source"}, {Name: "Message"}, {Name: "First Seen"}, {Name: "Count"}, {Name: "Name"},
+	}}
+	s.Equal([]int{0, 1, 2, 3, 4, 5, 7, 8, 6, 9}, eventColumnOrder(eventColumns(server), 10))
+
+	local := &metav1.Table{ColumnDefinitions: eventColumnDefinitions()}
+	s.Equal([]int{0, 1, 2, 3, 5, 6, 4, 7}, eventColumnOrder(eventColumns(local), 8))
+
+	messageFirst := &metav1.Table{ColumnDefinitions: []metav1.TableColumnDefinition{
+		{Name: "Message"}, {Name: "Last Seen"}, {Name: "First Seen"}, {Name: "Count"},
+	}}
+	s.Equal([]int{2, 3, 0, 1}, eventColumnOrder(eventColumns(messageFirst), 4))
+}
+
+func (s *eventsSuite) TestPermuteColumns() {
+	in := &metav1.Table{
+		ColumnDefinitions: []metav1.TableColumnDefinition{{Name: "a"}, {Name: "b", Priority: 1}, {Name: "c"}},
+		Rows: []metav1.TableRow{
+			rawRow("r1", "prod", "a1", "b1", "c1", "extra1"),
+			rawRow("r2", "prod", "a2", "b2", "c2"),
+		},
+		ListMeta: metav1.ListMeta{Continue: "tok"},
+	}
+	before := in.DeepCopy()
+	got, err := permuteColumns(in, []int{2, 0, 1})
+	s.Require().NoError(err)
+	s.Equal(before, in)
+	s.Equal([]string{"c", "a", "b"}, columnNames(got))
+	s.Equal(1, int(got.ColumnDefinitions[2].Priority))
+	s.Equal([]any{"c1", "a1", "b1", "extra1"}, got.Rows[0].Cells)
+	s.Equal([]any{"c2", "a2", "b2"}, got.Rows[1].Cells)
+	s.Equal(in.Rows[0].Object, got.Rows[0].Object)
+	s.Equal("tok", got.Continue)
+
+	short, err := permuteColumns(&metav1.Table{ColumnDefinitions: []metav1.TableColumnDefinition{{Name: "a"}}, Rows: []metav1.TableRow{{Cells: []any{1, 2}}}}, []int{1, 0})
+	s.Require().NoError(err)
+	s.Equal([]string{"a"}, columnNames(short), "definitions shorter than order stay as they are")
+	s.Equal([]any{2, 1}, short.Rows[0].Cells)
+}
+
+func (s *eventsSuite) TestPermuteColumnsErrors() {
+	ok := &metav1.Table{Rows: []metav1.TableRow{{Cells: []any{1, 2}}, {Cells: []any{1}}}}
+	_, err := permuteColumns(nil, []int{0})
+	s.EqualError(err, "events: table is nil")
+	_, err = permuteColumns(ok, []int{0, 0})
+	s.EqualError(err, "events: column order [0 0] is not a permutation of 0..1")
+	_, err = permuteColumns(ok, []int{0, 2})
+	s.EqualError(err, "events: column order [0 2] is not a permutation of 0..1")
+	_, err = permuteColumns(ok, []int{-1, 0})
+	s.EqualError(err, "events: column order [-1 0] is not a permutation of 0..1")
+	_, err = permuteColumns(ok, []int{1, 0})
+	s.EqualError(err, "events: row 1 has 1 cells, order needs 2")
 }
 
 func (s *eventsSuite) TestCollapseAgesAndCounts() {
@@ -97,8 +166,8 @@ func (s *eventsSuite) TestCollapseAgesAndCounts() {
 	got, err := CollapseEventTable(t)
 	s.Require().NoError(err)
 	s.Require().Len(got.Rows, 2)
-	s.Equal([]any{"2m", "Warning", "R", "pod/a", "m", "2h10m", int64(7), "a"}, got.Rows[0].Cells)
-	s.Equal([]any{"<unknown>", "Warning", "R", "pod/b", "m", "<unknown>", int64(1), "e"}, got.Rows[1].Cells)
+	s.Equal([]any{"2m", "Warning", "R", "pod/a", "2h10m", int64(7), "m", "a"}, got.Rows[0].Cells)
+	s.Equal([]any{"<unknown>", "Warning", "R", "pod/b", "<unknown>", int64(1), "m", "e"}, got.Rows[1].Cells)
 }
 
 func (s *eventsSuite) TestCollapseKeyFields() {
@@ -118,9 +187,9 @@ func (s *eventsSuite) TestCollapseKeyFields() {
 	got, err := CollapseEventTable(t)
 	s.Require().NoError(err)
 	s.Require().Len(got.Rows, 7)
-	s.Equal(int64(2), got.Rows[0].Cells[6], "rows differing only in name merge")
+	s.Equal(int64(2), got.Rows[0].Cells[5], "rows differing only in name merge")
 	for _, r := range got.Rows[1:] {
-		s.Equal(int64(1), r.Cells[6])
+		s.Equal(int64(1), r.Cells[5])
 	}
 }
 

@@ -175,10 +175,73 @@ func (s *logsSuite) TestMetadataPrecedesTruncationWarning() {
 	s.Contains(extra[1], "# warning: output truncated")
 }
 
+const (
+	emptyTail    = "; it may log to a file or another destination, or may not have logged yet"
+	emptyBase    = `no log output: container "app" of pod "web-1" wrote nothing to stdout or stderr`
+	emptyRestart = "; for a restarted container try previous=true"
+)
+
 func (s *logsSuite) TestEmptyLog() {
-	out, _, err := s.logs(s.core([]string{"app"}, ""), s.input())
+	out, extra, err := s.logs(emptyLogsCore(), LogsInput{Verbosity: "minimal", Namespace: "prod", Pod: "web-1", Container: "app"})
 	s.Require().NoError(err)
-	s.Empty(out)
+	s.Equal("", out)
+	s.Equal([]string{"# warning: " + emptyBase + emptyTail + emptyRestart}, extra)
+}
+
+func (s *logsSuite) TestEmptyLogNote() {
+	in := LogsInput{Pod: "web-1", TailLines: 5}
+	s.Equal(emptyBase+emptyTail+emptyRestart, emptyLogNote(in, "app"))
+	in.SinceSeconds = 60
+	s.Equal(emptyBase+" in the last 60 seconds"+emptyTail+"; try a larger sinceSeconds or omit it"+emptyRestart, emptyLogNote(in, "app"))
+	in.Previous = true
+	s.Equal(emptyBase+" in the last 60 seconds in its previous instance"+emptyTail+"; try a larger sinceSeconds or omit it", emptyLogNote(in, "app"))
+	in.SinceSeconds = 0
+	s.Equal(emptyBase+" in its previous instance"+emptyTail, emptyLogNote(in, "app"))
+	s.NotContains(emptyLogNote(in, "app"), "tail")
+}
+
+func (s *logsSuite) TestEmptyLogBlocksPerVerbosity() {
+	in := LogsInput{Namespace: "prod", Pod: "web-1", Container: "app", SinceSeconds: 60, TailLines: 3}
+	warning := "# warning: " + emptyLogNote(in, "app")
+
+	in.Verbosity = "standard"
+	out, extra, err := s.logs(emptyLogsCore(), in)
+	s.Require().NoError(err)
+	s.Equal("", out)
+	s.Require().Len(extra, 2)
+	s.Contains(extra[0], "bytes: 0\n")
+	s.Contains(extra[0], "truncated: false\n")
+	s.NotContains(extra[0], "tailLines")
+	s.Equal(warning, extra[1])
+
+	in.Verbosity = "full"
+	_, extra, err = s.logs(emptyLogsCore(), in)
+	s.Require().NoError(err)
+	s.Require().Len(extra, 2)
+	for _, key := range []string{"previous: false", "tailLines: 3", "sinceSeconds: 60", "timestamps: false", "bytes: 0"} {
+		s.Contains(extra[0], key)
+	}
+	s.Equal(warning, extra[1])
+}
+
+func (s *logsSuite) TestEmptyLogInitContainer() {
+	_, extra, err := s.logs(emptyLogsCore(), LogsInput{Verbosity: "minimal", Namespace: "prod", Pod: "web-1", Container: "init"})
+	s.Require().NoError(err)
+	s.Equal([]string{`# warning: no log output: container "init" of pod "web-1" wrote nothing to stdout or stderr` + emptyTail + emptyRestart}, extra)
+}
+
+func (s *logsSuite) TestNonEmptyLogHasNoEmptyWarning() {
+	_, extra, err := s.logs(s.core([]string{"app"}, "x\n"), s.input())
+	s.Require().NoError(err)
+	s.Empty(extra)
+}
+
+func (s *logsSuite) TestTruncatedLogHasNoEmptyWarning() {
+	_, extra, err := s.logs(s.core([]string{"app"}, strings.Repeat("a", MaxLogBytes+10)), s.input())
+	s.Require().NoError(err)
+	s.Require().Len(extra, 1)
+	s.Contains(extra[0], "output truncated")
+	s.NotContains(extra[0], "no log output")
 }
 
 func (s *logsSuite) TestPodNotFound() {
@@ -216,4 +279,110 @@ func (s *logsSuite) TestRuneBoundary() {
 	s.Equal(2, runeBoundary(data, 3))
 	s.Equal(4, runeBoundary(data, 4))
 	s.Equal(0, runeBoundary([]byte("\xa9\xa9"), 1))
+}
+
+func (s *logsSuite) TestPropertyCases() { runPropertyCases(s.T(), logsPropertyCases()) }
+
+// logsPropertyCases returns the behavior cases of every logs input property.
+func logsPropertyCases() []propertyCase {
+	rejectWith := func(want error, property, scenario string, containers []string, mutate func(*LogsInput)) propertyCase {
+		return rejectionCaseOf(ToolLogs, property, scenario, func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			in := s.input()
+			mutate(&in)
+			_, _, err := s.logs(s.core(containers, "x"), in)
+			s.ErrorIs(err, want)
+		})
+	}
+	reject := func(property, scenario string, containers []string, mutate func(*LogsInput)) propertyCase {
+		return rejectWith(ErrInvalidArgument, property, scenario, containers, mutate)
+	}
+	// opts runs a logs call and returns the PodLogOptions the fake received
+	// and the extra content blocks.
+	opts := func(s *logsSuite, mutate func(*LogsInput)) (*corev1.PodLogOptions, []string) {
+		core := s.core([]string{"app"}, "x\n")
+		in := s.input()
+		mutate(&in)
+		_, extra, err := s.logs(core, in)
+		s.Require().NoError(err)
+		s.Require().Len(core.calls, 1)
+		return core.calls[0], extra
+	}
+	return []propertyCase{
+		effectCaseOf(ToolLogs, "verbosity", "minimal is text only, standard adds metadata, full adds the option keys", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			for verbosity, want := range map[string][]string{"minimal": nil, "standard": {"bytes: 2", "truncated: false"}, "full": {"bytes: 2", "previous: false", "tailLines: 3", "sinceSeconds: 60", "timestamps: false"}} {
+				_, extra := opts(s, func(in *LogsInput) { in.Verbosity, in.TailLines, in.SinceSeconds = verbosity, 3, 60 })
+				if want == nil {
+					s.Empty(extra, verbosity)
+					continue
+				}
+				s.Require().Len(extra, 1, verbosity)
+				for _, key := range want {
+					s.Contains(extra[0], key, verbosity)
+				}
+			}
+			_, extra := opts(s, func(in *LogsInput) { in.Verbosity = "standard" })
+			s.NotContains(extra[0], "tailLines")
+		}),
+		rejectWith(ErrInvalidVerbosity, "verbosity", "unknown value", []string{"app"}, func(in *LogsInput) { in.Verbosity = "loud" }),
+		rejectWith(ErrInvalidVerbosity, "verbosity", "empty value", []string{"app"}, func(in *LogsInput) { in.Verbosity = "" }),
+		effectCaseOf(ToolLogs, "namespace", "selects the pod namespace", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			_, _, err := s.logs(s.core([]string{"app"}, "x"), LogsInput{Verbosity: "minimal", Namespace: "dev", Pod: "web-1"})
+			s.True(apierrors.IsNotFound(err), "%v", err)
+			_, _, err = s.logs(s.core([]string{"app"}, "x"), s.input())
+			s.NoError(err)
+		}),
+		reject("namespace", "empty", []string{"app"}, func(in *LogsInput) { in.Namespace = "" }),
+		effectCaseOf(ToolLogs, "pod", "selects the pod", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			in := s.input()
+			in.Pod = "web-2"
+			_, _, err := s.logs(s.core([]string{"app"}, "x"), in)
+			s.True(apierrors.IsNotFound(err), "%v", err)
+		}),
+		reject("pod", "empty", []string{"app"}, func(in *LogsInput) { in.Pod = "" }),
+		effectCaseOf(ToolLogs, "container", "selects the stream, init containers included", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			for _, name := range []string{"sidecar", "init"} {
+				core := s.core([]string{"app", "sidecar"}, "x", "init")
+				in := s.input()
+				in.Container = name
+				_, _, err := s.logs(core, in)
+				s.Require().NoError(err, name)
+				s.Equal(name, core.calls[0].Container)
+			}
+		}),
+		reject("container", "empty on a multi-container pod", []string{"app", "sidecar"}, func(in *LogsInput) {}),
+		reject("container", "unknown name", []string{"app", "sidecar"}, func(in *LogsInput) { in.Container = "nope" }),
+		effectCaseOf(ToolLogs, "previous", "reaches PodLogOptions and the full metadata", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			got, extra := opts(s, func(in *LogsInput) { in.Verbosity, in.Previous = "full", true })
+			s.True(got.Previous)
+			s.Contains(extra[0], "previous: true")
+		}),
+		effectCaseOf(ToolLogs, "tailLines", "reaches PodLogOptions and the full metadata", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			got, extra := opts(s, func(in *LogsInput) { in.Verbosity, in.TailLines = "full", 7 })
+			s.Require().NotNil(got.TailLines)
+			s.Equal(int64(7), *got.TailLines)
+			s.Contains(extra[0], "tailLines: 7")
+		}),
+		reject("tailLines", "negative", []string{"app"}, func(in *LogsInput) { in.TailLines = -1 }),
+		effectCaseOf(ToolLogs, "sinceSeconds", "reaches PodLogOptions and the full metadata", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			got, extra := opts(s, func(in *LogsInput) { in.Verbosity, in.SinceSeconds = "full", 90 })
+			s.Require().NotNil(got.SinceSeconds)
+			s.Equal(int64(90), *got.SinceSeconds)
+			s.Contains(extra[0], "sinceSeconds: 90")
+		}),
+		reject("sinceSeconds", "negative", []string{"app"}, func(in *LogsInput) { in.SinceSeconds = -1 }),
+		effectCaseOf(ToolLogs, "timestamps", "reaches PodLogOptions and the full metadata", func(t *testing.T) {
+			s := suiteFor(t, &logsSuite{})
+			got, extra := opts(s, func(in *LogsInput) { in.Verbosity, in.Timestamps = "full", true })
+			s.True(got.Timestamps)
+			s.Contains(extra[0], "timestamps: true")
+		}),
+	}
 }

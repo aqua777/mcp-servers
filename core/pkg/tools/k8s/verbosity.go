@@ -22,7 +22,9 @@ const (
 	VerbosityFull     Verbosity = "full"
 )
 
-// validVerbosities lists the accepted values in ascending detail order.
+// validVerbosities lists the accepted values in ascending detail order. It is
+// the single source for ParseVerbosity and its error text; the verbosity
+// property description of every tool is checked against it by test.
 var validVerbosities = []Verbosity{VerbosityMinimal, VerbosityStandard, VerbosityFull}
 
 // ParseVerbosity converts a tool argument to a Verbosity.

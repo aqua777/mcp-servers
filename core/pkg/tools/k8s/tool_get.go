@@ -17,7 +17,7 @@ type GetInput struct {
 	// Name addresses one object (YAML output). Empty means list (TSV output).
 	Name string `json:"name,omitempty" jsonschema:"Object name; omit to list"`
 	// Namespace: see ValidateScope. Empty means not set.
-	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace (namespaced resources)"`
+	Namespace     string `json:"namespace,omitempty" jsonschema:"Namespace (required for namespaced resources unless allNamespaces is set; must be empty for cluster-scoped)"`
 	AllNamespaces bool   `json:"allNamespaces,omitempty" jsonschema:"List across all namespaces (list only, namespaced resources)"`
 	// LabelSelector and FieldSelector are passed to the API server verbatim
 	// and are valid for lists only. Empty means no selector.
@@ -25,7 +25,7 @@ type GetInput struct {
 	FieldSelector string `json:"fieldSelector,omitempty" jsonschema:"Field selector, e.g. status.phase=Running (list only)"`
 	// Limit caps rows (list only). 0 means no caller limit; MaxListRows
 	// always applies.
-	Limit int64 `json:"limit,omitempty" jsonschema:"Max rows (list only), at most 1000"`
+	Limit int64 `json:"limit,omitempty" jsonschema:"Max rows (list only), at most 1000; omit for no caller limit"`
 }
 
 // handleGet returns objects like kubectl get.

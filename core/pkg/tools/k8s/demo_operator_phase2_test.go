@@ -38,7 +38,7 @@ func (s *demoOperatorPhase2Suite) TestTopReadableMemoryPercentSortAndDegradation
 	}}, coreNode("n1", "1", "1966080Ki"), coreNode("n3", "2", "3Gi"))
 	text := s.callTop(nodes, map[string]any{"verbosity": "standard", "resource": "nodes"})
 	fmt.Printf("--- nodes ---\n%s\n", text)
-	s.Equal("NAME\tCPU(cores)\tCPU%\tMEMORY(bytes)\tMEMORY%\nn1\t250m\t25%\t414Mi\t21%\nn3\t1000m\t50%\t1.5Gi\t50%\n", text)
+	s.Equal("NAME\tCPU(cores)\tCPU%\tMEMORY(bytes)\tMEMORY%\nn3\t1000m\t50%\t1.5Gi\t50%\nn1\t250m\t25%\t414Mi\t21%\n", text)
 
 	pods := topCluster(metricsResourceLists(), map[schema.GroupVersionResource][]*unstructured.Unstructured{podMetricsGVR: {
 		podMetrics("prod", "api", [3]string{"app", "10m", "16Mi"}),

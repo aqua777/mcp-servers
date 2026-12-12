@@ -19,11 +19,11 @@ type APIResourcesInput struct {
 	Verbosity string `json:"verbosity" jsonschema:"Output detail: minimal, standard or full"`
 	// APIGroup filters by exact API group name (e.g. "apps"). Empty means no
 	// group filter; the core group therefore cannot be selected by this filter.
-	APIGroup string `json:"apiGroup,omitempty" jsonschema:"Only resources in this API group (e.g. apps); omit for all groups"`
+	APIGroup string `json:"apiGroup,omitempty" jsonschema:"Only resources in this API group (e.g. apps); omit for all groups, including core (the core group cannot be selected)"`
 	// Namespaced filters by scope; nil means no filter.
 	Namespaced *bool `json:"namespaced,omitempty" jsonschema:"true: namespaced only; false: cluster-scoped only; omit for both"`
 	// Verbs keeps resources supporting ALL listed verbs; empty means no filter.
-	Verbs []string `json:"verbs,omitempty" jsonschema:"Only resources supporting all of these verbs (e.g. list, delete)"`
+	Verbs []string `json:"verbs,omitempty" jsonschema:"Only resources supporting all of these verbs (e.g. list, delete); entries must not be empty"`
 }
 
 // apiResourceRow describes one discovered resource.

@@ -25,7 +25,7 @@ type DescribeInput struct {
 	Verbosity string `json:"verbosity" jsonschema:"Output detail: minimal, standard or full"`
 	Resource  string `json:"resource" jsonschema:"Resource: plural, singular, kind, short name, or name.version.group"`
 	Name      string `json:"name" jsonschema:"Object name"`
-	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace (required for namespaced resources)"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace (required for namespaced resources; must be empty for cluster-scoped)"`
 }
 
 // handleDescribe returns a structured YAML summary (not kubectl's text layout)
@@ -350,8 +350,8 @@ func describeState(state any) string {
 }
 
 // describeQuantities renders a resources.requests or resources.limits map as
-// "name=value" pairs joined by single spaces, sorted by resource name. nil or
-// an empty map yields "".
+// "name=value" pairs joined by single spaces, sorted by resource name; each
+// value is rendered by formatQuantity. nil or an empty map yields "".
 func describeQuantities(quantities any) string {
 	m, _ := quantities.(map[string]any)
 	names := make([]string, 0, len(m))
@@ -361,7 +361,7 @@ func describeQuantities(quantities any) string {
 	sort.Strings(names)
 	pairs := make([]string, len(names))
 	for i, name := range names {
-		pairs[i] = fmt.Sprintf("%s=%v", name, m[name])
+		pairs[i] = name + "=" + formatQuantity(name, m[name])
 	}
 	return strings.Join(pairs, " ")
 }
